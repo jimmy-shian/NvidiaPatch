@@ -23,20 +23,49 @@
   white-space: nowrap;
   position: relative;
   display: block;
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
 }
 
 .model-group-marquee-track {
-  display: inline-flex;
-  align-items: center;
-  min-width: max-content;
-  will-change: transform;
-  animation: modelGroupMarquee 9s linear infinite;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  animation: none;
+}
+
+.model-group-marquee-spacer,
+.model-group-marquee-clone {
+  display: none;
 }
 
 .model-group-marquee-spacer {
   flex: 0 0 auto;
+}
+
+button:hover .model-group-marquee,
+button:focus-visible .model-group-marquee {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+}
+
+button:hover .model-group-marquee-track,
+button:focus-visible .model-group-marquee-track {
+  display: inline-flex;
+  align-items: center;
+  max-width: none;
+  min-width: max-content;
+  overflow: visible;
+  text-overflow: clip;
+  will-change: transform;
+  animation: modelGroupMarquee 9s linear infinite;
+}
+
+button:hover .model-group-marquee-spacer,
+button:focus-visible .model-group-marquee-spacer,
+button:hover .model-group-marquee-clone,
+button:focus-visible .model-group-marquee-clone {
+  display: inline;
 }
 
 /* 右側模型庫支援拖曳新增到左側順位區 */

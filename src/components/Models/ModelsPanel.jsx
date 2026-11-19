@@ -148,7 +148,7 @@ export default function ModelsPanel({
                         <span className="model-group-marquee-track">
                           <span>{primaryText}</span>
                           <span className="model-group-marquee-spacer">　　</span>
-                          <span aria-hidden="true">{primaryText}</span>
+                          <span className="model-group-marquee-clone" aria-hidden="true">{primaryText}</span>
                         </span>
                       </span>
                     </span>

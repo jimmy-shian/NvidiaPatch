@@ -47,7 +47,7 @@ export default function useKeysState(api, fetchData, showConfirm, showToast) {
       if (showToast) {
         showToast('success', t('keys.addSuccess') || '已成功新增 API Key', 1500);
       }
-      if (fetchData) fetchData();
+      if (fetchData) fetchData({ force: true });
     } catch (err) {
       const msg = t('keys.addFailed', { error: err.message });
       if (showToast) {
@@ -70,7 +70,7 @@ export default function useKeysState(api, fetchData, showConfirm, showToast) {
       if (showToast) {
         showToast('success', t('keys.deleteSuccess') || '已成功刪除 API Key', 1500);
       }
-      if (fetchData) fetchData();
+      if (fetchData) fetchData({ force: true });
     } catch (err) {
       if (showToast) {
         showToast('error', '刪除金鑰失敗：' + err.message, 1500);
@@ -95,7 +95,7 @@ export default function useKeysState(api, fetchData, showConfirm, showToast) {
       } else {
         showKeyTestNotice('success', `${results.length}/${results.length} keys healthy.`);
       }
-      if (fetchData) fetchData();
+      if (fetchData) fetchData({ force: true });
     } catch (err) {
       showKeyTestNotice('error', `Test error: ${err.message}`);
     } finally {

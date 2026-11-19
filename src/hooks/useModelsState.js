@@ -59,7 +59,7 @@ export default function useModelsState(api, fetchData, setSelectedTestModel, sho
         expectedCount: data.expectedCount,
         source: data.source
       })}`);
-      if (fetchData) fetchData();
+      if (fetchData) await fetchData({ force: true });
     } catch (err) {
       showSyncNotice('error', `同步失敗：${err.message}`);
     } finally {
@@ -73,7 +73,7 @@ export default function useModelsState(api, fetchData, setSelectedTestModel, sho
       if (showFeedback && showToast) {
         showToast('success', '已更新模型順位', 1500);
       }
-      if (fetchData) fetchData();
+      if (fetchData) await fetchData({ force: true });
     } catch (err) {
       console.error('Save model priorities failed:', err);
       if (showFeedback && showToast) {
@@ -109,19 +109,30 @@ export default function useModelsState(api, fetchData, setSelectedTestModel, sho
 
   const handleSwitchModelGroup = useCallback(async (groupId) => {
     if (groupId === activeModelGroup) return;
+    const prevGroup = activeModelGroup;
+    const prevModels = models;
+    const cachedGroup = modelGroups.find(g => g.group_id === groupId);
+
     setActiveModelGroup(groupId);
+    if (Array.isArray(cachedGroup?.models)) {
+      setModels(cachedGroup.models);
+    }
+
     try {
       await api.setActiveModelGroup(groupId);
       if (showToast) {
         showToast('success', `已切換為第 ${groupId} 組模型順位`, 1500);
       }
       const [modelsData, groupsData] = await Promise.all([
-        api.fetchModels().catch(err => { console.error('fetchModels err:', err); return null; }),
+        api.fetchModels(groupId).catch(err => { console.error('fetchModels err:', err); return null; }),
         api.fetchModelGroups().catch(err => { console.error('fetchModelGroups err:', err); return null; })
       ]);
       if (modelsData) setModels(modelsData);
       if (groupsData) setModelGroups(groupsData.groups || []);
+      if (fetchData) fetchData({ force: true });
     } catch (err) {
+      setActiveModelGroup(prevGroup);
+      setModels(prevModels);
       if (showToast) {
         showToast('error', `切換組別失敗：${err.message}`, 1500);
       } else {
@@ -129,7 +140,7 @@ export default function useModelsState(api, fetchData, setSelectedTestModel, sho
       }
       if (fetchData) fetchData();
     }
-  }, [activeModelGroup, api, fetchData, showToast]);
+  }, [activeModelGroup, models, modelGroups, api, fetchData, showToast]);
 
   const handleMovePriority = useCallback(async (index, direction) => {
     const newModels = [...models];
