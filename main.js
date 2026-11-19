@@ -1,7 +1,7 @@
 const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, clipboard, Notification: ElectronNotification } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { execFile } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 
 // 解決 Windows 上 Electron 視窗拖曳卡頓與 GPU 相關的黑屏/閃爍問題
 app.commandLine.appendSwitch('disable-gpu-sandbox');
@@ -333,14 +333,24 @@ async function restartApp() {
   app.exit(0);
 }
 
-// 清理舊版 installer.nsh 寫入的重複 Windows 開機啟動機碼，避免開機同時拉起多個實例
+const AUTO_START_REG_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+const AUTO_START_VALUE_NAME = 'com.nvidia.gateway.app';
+
+// 清理舊版 installer.nsh 或 Electron loginItem 寫入的重複 Windows 開機啟動機碼，避免開機同時拉起多個實例
 function cleanupDuplicateAutoStartRegistry() {
   if (process.platform !== 'win32') return;
-  const runKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
   for (const duplicateName of ['NvidiaGateway', 'nvidia-gateway-app']) {
-    execFile('reg.exe', ['delete', runKey, '/v', duplicateName, '/f'], { windowsHide: true }, () => {
+    execFile('reg.exe', ['delete', AUTO_START_REG_KEY, '/v', duplicateName, '/f'], { windowsHide: true }, () => {
       // 機碼不存在時略過
     });
+  }
+  if (app.isPackaged) {
+    try {
+      app.setLoginItemSettings({ openAtLogin: false, path: process.execPath, args: ['--hidden'] });
+      app.setLoginItemSettings({ openAtLogin: false });
+    } catch (_) {
+      // ignore
+    }
   }
 }
 
@@ -352,6 +362,21 @@ function getAutoStart() {
       enabled: s?.AUTO_START_ON_BOOT === 'true',
       isPackaged: false
     };
+  }
+  if (process.platform === 'win32') {
+    try {
+      const output = execFileSync(
+        'reg.exe',
+        ['query', AUTO_START_REG_KEY, '/v', AUTO_START_VALUE_NAME],
+        { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+      );
+      return {
+        enabled: output.includes(AUTO_START_VALUE_NAME),
+        isPackaged: true
+      };
+    } catch (_) {
+      return { enabled: false, isPackaged: true };
+    }
   }
   try {
     const loginSettings = app.getLoginItemSettings({
@@ -369,8 +394,9 @@ function getAutoStart() {
 }
 
 function setAutoStart(enable) {
+  const enabledBool = Boolean(enable);
   try {
-    settings.save({ AUTO_START_ON_BOOT: enable ? 'true' : 'false' });
+    settings.save({ AUTO_START_ON_BOOT: enabledBool ? 'true' : 'false' });
   } catch (err) {
     console.error('Failed to save AUTO_START_ON_BOOT setting:', err);
   }
@@ -378,15 +404,56 @@ function setAutoStart(enable) {
   if (!app.isPackaged) {
     return {
       success: true,
-      enabled: enable,
+      enabled: enabledBool,
       isPackaged: false,
       message: '開發環境已儲存設定，打包成 .exe 後將正式註冊 Windows 登入啟動項'
     };
   }
 
+  if (process.platform === 'win32') {
+    try {
+      if (enabledBool) {
+        const regValue = `"${process.execPath}" --hidden`;
+        execFileSync(
+          'reg.exe',
+          ['add', AUTO_START_REG_KEY, '/v', AUTO_START_VALUE_NAME, '/t', 'REG_SZ', '/d', regValue, '/f'],
+          { windowsHide: true, stdio: 'ignore' }
+        );
+      } else {
+        try {
+          execFileSync(
+            'reg.exe',
+            ['delete', AUTO_START_REG_KEY, '/v', AUTO_START_VALUE_NAME, '/f'],
+            { windowsHide: true, stdio: 'ignore' }
+          );
+        } catch (_) {
+          // 機碼不存在時略過
+        }
+      }
+      try {
+        app.setLoginItemSettings({ openAtLogin: false, path: process.execPath, args: ['--hidden'] });
+        app.setLoginItemSettings({ openAtLogin: false });
+      } catch (_) {}
+
+      return {
+        success: true,
+        enabled: getAutoStart().enabled,
+        isPackaged: true
+      };
+    } catch (err) {
+      console.error('Failed to set Windows auto start registry:', err);
+      return {
+        success: false,
+        enabled: false,
+        error: err.message,
+        isPackaged: true
+      };
+    }
+  }
+
   try {
     app.setLoginItemSettings({
-      openAtLogin: Boolean(enable),
+      openAtLogin: enabledBool,
       path: process.execPath,
       args: ['--hidden']
     });
@@ -737,7 +804,11 @@ ipcMain.on('send-notification', (event, { title, body }) => {
 // App 生命週期
 app.whenReady().then(async () => {
   loadPortFromDb();
-  cleanupDuplicateAutoStartRegistry();
+
+  // 延後清理舊版重複開機啟動機碼，避免同步註冊表與 LoginItem 操作拖慢啟動顯示
+  setTimeout(() => {
+    cleanupDuplicateAutoStartRegistry();
+  }, 1500);
 
   const isRelaunch = process.argv.includes('--relaunch');
   const isHiddenStartup = !isRelaunch && (

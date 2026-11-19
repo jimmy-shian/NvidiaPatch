@@ -94,6 +94,48 @@
   !macro customPageAfterChangeDir
     Page custom optionsPageCreate optionsPageLeave
   !macroend
+
+  !macro customFinishPage
+    !ifndef HIDE_RUN_AFTER_FINISH
+      Function StartApp
+        # 先隱藏安裝精靈視窗，避免按下「完成」後視窗停留在畫面上造成卡頓感
+        HideWindow
+
+        ${if} ${isUpdated}
+          StrCpy $1 "--updated"
+        ${else}
+          StrCpy $1 ""
+        ${endif}
+
+        # 直接啟動主執行檔而非 .lnk 捷徑，避免 Shell 捷徑解析與額外延遲
+        StrCpy $2 "$appExe"
+        ${if} $2 == ""
+          StrCpy $2 "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+        ${endif}
+
+        SetOutPath "$INSTDIR"
+
+        ${IfNot} ${UAC_IsAdmin}
+          # 一般使用者權限安裝（Per-User）：直接 CreateProcess 啟動，避開 StdUtils::ExecShellAsUser 的 COM/explorer 延遲
+          ${if} $1 != ""
+            Exec '"$2" $1'
+          ${else}
+            Exec '"$2"'
+          ${endif}
+        ${ElseIf} ${UAC_IsInnerInstance}
+          # 透過安裝精靈 UAC 提升（All Users）：交由外層一般使用者進程啟動，兼顧降權與啟動速度
+          !insertmacro UAC_AsUser_ExecShell "open" "$2" "$1" "$INSTDIR" SW_SHOWNORMAL
+        ${Else}
+          # 手動以系統管理員身分執行安裝檔時，才回退使用 StdUtils 降權啟動
+          ${StdUtils.ExecShellAsUser} $0 "$2" "open" "$1"
+        ${EndIf}
+      FunctionEnd
+
+      !define MUI_FINISHPAGE_RUN
+      !define MUI_FINISHPAGE_RUN_FUNCTION "StartApp"
+    !endif
+    !insertmacro MUI_PAGE_FINISH
+  !macroend
 !endif
 
 !macro customInstall

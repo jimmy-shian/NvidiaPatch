@@ -25,7 +25,8 @@ function parseMetadataRows(rows) {
     PRICE_PER_MILLION_COMPLETION_TOKENS: Number(map.get('PRICE_PER_MILLION_COMPLETION_TOKENS') || 0.60),
     REF_PRICE_PER_MILLION_PROMPT_TOKENS: Number(map.get('REF_PRICE_PER_MILLION_PROMPT_TOKENS') || 5.00),
     REF_PRICE_PER_MILLION_COMPLETION_TOKENS: Number(map.get('REF_PRICE_PER_MILLION_COMPLETION_TOKENS') || 15.00),
-    CURRENCY_SYMBOL: map.get('CURRENCY_SYMBOL') || 'USD'
+    CURRENCY_SYMBOL: map.get('CURRENCY_SYMBOL') || 'USD',
+    AUTO_START_ON_BOOT: map.get('AUTO_START_ON_BOOT') === 'true' ? 'true' : 'false'
   };
 }
 
@@ -94,7 +95,8 @@ const settings = {
       'PRICE_PER_MILLION_COMPLETION_TOKENS',
       'REF_PRICE_PER_MILLION_PROMPT_TOKENS',
       'REF_PRICE_PER_MILLION_COMPLETION_TOKENS',
-      'CURRENCY_SYMBOL'
+      'CURRENCY_SYMBOL',
+      'AUTO_START_ON_BOOT'
     ];
 
     for (const field of fields) {
