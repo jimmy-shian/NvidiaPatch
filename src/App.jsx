@@ -29,7 +29,7 @@ export default function App() {
   const { t } = useTranslation();
   const { toasts, showToast, removeToast } = useToast(1500);
 
-  const getGatewayPort = () => {
+  const readInitialGatewayPort = () => {
     if (window.electronAPI && window.electronAPI.getGatewayPort) {
       try {
         const port = window.electronAPI.getGatewayPort();
@@ -41,19 +41,20 @@ export default function App() {
     return 4000;
   };
 
-  const getGatewayUrl = () => {
-    const port = getGatewayPort();
-    return `http://127.0.0.1:${port}`;
-  };
-  const GATEWAY_URL = getGatewayUrl();
+  const [gatewayPort, setGatewayPort] = useState(readInitialGatewayPort);
+  const GATEWAY_URL = `http://127.0.0.1:${gatewayPort}`;
+  const getGatewayUrl = useCallback(() => GATEWAY_URL, [GATEWAY_URL]);
 
   const [adminToken] = useState('bypass');
   const api = useGatewayApi(GATEWAY_URL, adminToken);
+  const hasLocalAdminBridge = Boolean(window.electronAPI?.adminRequest);
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [dashboardSubTab, setDashboardSubTab] = useState('overview');
   const [theme, setTheme] = useState(localStorage.getItem('theme') || 'theme-dark');
-  const [currentTimeMs, setCurrentTimeMs] = useState(Date.now());
+  const [isPageVisible, setIsPageVisible] = useState(() => (
+    typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
+  ));
   const [copiedId, setCopiedId] = useState(null);
   const [apiError, setApiError] = useState('');
   const [gatewayHealth, setGatewayHealth] = useState(null);
@@ -184,7 +185,7 @@ export default function App() {
         fetchDataPromiseRef.current = null;
         if (pendingForceFetchRef.current) {
           pendingForceFetchRef.current = false;
-          if (gatewayStateRef.current === 'RUNNING' || !window.electronAPI) {
+          if (gatewayStateRef.current === 'RUNNING' || hasLocalAdminBridge || !window.electronAPI) {
             fetchData({ force: true });
           }
         }
@@ -193,7 +194,7 @@ export default function App() {
 
     fetchDataPromiseRef.current = runFetch();
     return fetchDataPromiseRef.current;
-  }, [api, setSelectedTestModel]);
+  }, [api, setSelectedTestModel, hasLocalAdminBridge]);
 
 
   // Dedicated modular state hooks
@@ -219,10 +220,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (adminToken && (gatewayState === 'RUNNING' || !window.electronAPI)) {
+    if (adminToken && (hasLocalAdminBridge || gatewayState === 'RUNNING' || !window.electronAPI)) {
       fetchData();
     }
-  }, [adminToken, gatewayState, fetchData]);
+  }, [adminToken, gatewayState, hasLocalAdminBridge, fetchData]);
 
   useEffect(() => {
     if (activeTab === 'keys') {
@@ -231,11 +232,11 @@ export default function App() {
   }, [activeTab, keysState.loadKeys]);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentTimeMs(Date.now());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
+    const nextPort = Number(settingsState.settingsData?.PORT);
+    if (Number.isFinite(nextPort) && nextPort > 0) {
+      setGatewayPort((prev) => (prev === nextPort ? prev : nextPort));
+    }
+  }, [settingsState.settingsData?.PORT]);
 
   const checkGatewayHealth = useCallback(async () => {
     try {
@@ -253,6 +254,9 @@ export default function App() {
 
     if (window.electronAPI.getGatewayState) {
       window.electronAPI.getGatewayState().then(res => {
+        if (res?.port) {
+          setGatewayPort(Number(res.port));
+        }
         if (res && res.state) {
           gatewayStateRef.current = res.state;
           setGatewayState(res.state);
@@ -267,6 +271,9 @@ export default function App() {
     const unsubs = [];
     if (window.electronAPI.onGatewayStateChanged) {
       unsubs.push(window.electronAPI.onGatewayStateChanged((data) => {
+        if (data?.port) {
+          setGatewayPort(Number(data.port));
+        }
         if (data && data.state) {
           gatewayStateRef.current = data.state;
           setGatewayState(data.state);
@@ -277,6 +284,14 @@ export default function App() {
             setGatewayHealth(null);
             setApiError('');
           }
+        }
+      }));
+    }
+
+    if (window.electronAPI.onGatewayStarted) {
+      unsubs.push(window.electronAPI.onGatewayStarted((data) => {
+        if (data?.port) {
+          setGatewayPort(Number(data.port));
         }
       }));
     }
@@ -316,24 +331,30 @@ export default function App() {
     onTokenUsage: () => { statsState.loadTokenUsage(); },
     onHealth: (data) => { setGatewayHealth(data); },
     onReconnect: () => { fetchData({ force: true }); }
-  });
+  }, isPageVisible && (!window.electronAPI || gatewayState === 'RUNNING'));
 
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && adminToken && gatewayState === 'RUNNING') {
-        fetchData();
-        checkGatewayHealth();
+      const visible = document.visibilityState === 'visible';
+      setIsPageVisible(visible);
+      if (visible && adminToken) {
+        if (hasLocalAdminBridge || gatewayState === 'RUNNING' || !window.electronAPI) {
+          fetchData();
+        }
+        if (gatewayState === 'RUNNING' || !window.electronAPI) {
+          checkGatewayHealth();
+        }
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [adminToken, fetchData, checkGatewayHealth, gatewayState]);
+  }, [adminToken, fetchData, checkGatewayHealth, gatewayState, hasLocalAdminBridge]);
 
   useEffect(() => {
-    if (!sseConnected) {
+    if (!sseConnected && gatewayState !== 'RUNNING') {
       setGatewayHealth(null);
     }
-  }, [sseConnected]);
+  }, [sseConnected, gatewayState]);
 
   const showRestartNotice = useCallback((type, message) => {
     if (restartNoticeTimerRef.current) clearTimeout(restartNoticeTimerRef.current);
@@ -519,7 +540,7 @@ export default function App() {
                 getTotalRequests={statsState.getTotalRequests}
                 calculateSuccessRate={statsState.calculateSuccessRate}
                 getGatewayUrl={getGatewayUrl}
-                gatewayPort={settingsState.settingsData?.PORT || getGatewayPort()}
+                gatewayPort={settingsState.settingsData?.PORT || gatewayPort}
                 settingsData={settingsState.settingsData}
                 hoveredHourlyIndex={statsState.hoveredHourlyIndex}
                 setHoveredHourlyIndex={statsState.setHoveredHourlyIndex}
@@ -557,7 +578,6 @@ export default function App() {
             setNewKey={keysState.setNewKey}
             keyTestNotice={keysState.keyTestNotice}
             isTestingKeys={keysState.isTestingKeys}
-            currentTimeMs={currentTimeMs}
             handleTestKeys={keysState.handleTestKeys}
             handleAddKey={keysState.handleAddKey}
             handleDeleteKey={keysState.handleDeleteKey}

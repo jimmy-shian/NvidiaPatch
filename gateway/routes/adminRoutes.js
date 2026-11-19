@@ -1,7 +1,9 @@
+const crypto = require('crypto');
 const express = require('express');
 const { stats, tokenUsage, settings } = require('../../database');
 const eventManager = require('../sse/eventManager');
-const { activeLogs, addLog } = require('../logs/logger');
+const { activeLogs, addLog, logger } = require('../logs/logger');
+const { GatewayError } = require('../errors/GatewayError');
 const { requireAdminAuth, requireSseAuth } = require('../middleware/auth');
 const { resolveModelGroupFromRequest, buildOpenAiModelsListForGroup } = require('../utils/modelGroup');
 const { broadcastEvent } = require('../utils/broadcast');
@@ -31,20 +33,29 @@ router.post('/api/auth/login', requireAdminAuth, (req, res) => {
 
 let healthBroadcastTimer = null;
 
-function startHealthBroadcast() {
+function ensureHealthBroadcastTimer() {
+  if (eventManager.connections.size === 0) return;
   if (healthBroadcastTimer) return;
   healthBroadcastTimer = setInterval(async () => {
     try {
-      if (eventManager.clients.size > 0) {
-        const healthData = await healthService.getHealthStatus(false);
-        broadcastEvent('health', healthData);
+      if (eventManager.connections.size === 0) {
+        stopHealthBroadcast();
+        return;
       }
+      const healthData = await healthService.getHealthStatus(false);
+      broadcastEvent('health', healthData);
     } catch (err) {
       // ignore
     }
   }, 10000);
   if (healthBroadcastTimer.unref) {
     healthBroadcastTimer.unref();
+  }
+}
+
+function startHealthBroadcast() {
+  if (eventManager.connections.size > 0) {
+    ensureHealthBroadcastTimer();
   }
 }
 
@@ -55,7 +66,11 @@ function stopHealthBroadcast() {
   }
 }
 
-startHealthBroadcast();
+eventManager.onConnectionChange((count) => {
+  if (count === 0) {
+    stopHealthBroadcast();
+  }
+});
 
 
 // SSE 即時事件推送端點
@@ -76,6 +91,7 @@ router.get('/api/events', requireSseAuth, async (req, res) => {
   });
 
   eventManager.subscribe(res, req);
+  ensureHealthBroadcastTimer();
 });
 
 // 日誌查詢 API
@@ -106,20 +122,24 @@ router.post('/api/settings', requireAdminAuth, (req, res, next) => {
   }
 });
 
+function getPricingFromSettings() {
+  const currentSettings = settings.get();
+  return {
+    pricePerMillionPromptTokens: currentSettings.PRICE_PER_MILLION_PROMPT_TOKENS,
+    pricePerMillionCompletionTokens: currentSettings.PRICE_PER_MILLION_COMPLETION_TOKENS,
+    refPricePerMillionPromptTokens: currentSettings.REF_PRICE_PER_MILLION_PROMPT_TOKENS,
+    refPricePerMillionCompletionTokens: currentSettings.REF_PRICE_PER_MILLION_COMPLETION_TOKENS,
+    currencySymbol: currentSettings.CURRENCY_SYMBOL
+  };
+}
+
 // Token 使用量統計 API
 router.get('/api/token-usage', requireAdminAuth, (req, res, next) => {
   try {
-    const currentSettings = settings.get();
     res.json({
       stats: tokenUsage.getStats(),
       logs: tokenUsage.getLogs(100),
-      pricing: {
-        pricePerMillionPromptTokens: currentSettings.PRICE_PER_MILLION_PROMPT_TOKENS,
-        pricePerMillionCompletionTokens: currentSettings.PRICE_PER_MILLION_COMPLETION_TOKENS,
-        refPricePerMillionPromptTokens: currentSettings.REF_PRICE_PER_MILLION_PROMPT_TOKENS,
-        refPricePerMillionCompletionTokens: currentSettings.REF_PRICE_PER_MILLION_COMPLETION_TOKENS,
-        currencySymbol: currentSettings.CURRENCY_SYMBOL
-      }
+      pricing: getPricingFromSettings()
     });
   } catch (err) {
     next(err);
@@ -130,16 +150,9 @@ router.get('/api/token-usage/:id', requireAdminAuth, (req, res, next) => {
   try {
     const record = tokenUsage.getDetail(Number(req.params.id));
     if (!record) return res.status(404).json({ error: 'Record not found' });
-    const currentSettings = settings.get();
     res.json({
       ...record,
-      pricing: {
-        pricePerMillionPromptTokens: currentSettings.PRICE_PER_MILLION_PROMPT_TOKENS,
-        pricePerMillionCompletionTokens: currentSettings.PRICE_PER_MILLION_COMPLETION_TOKENS,
-        refPricePerMillionPromptTokens: currentSettings.REF_PRICE_PER_MILLION_PROMPT_TOKENS,
-        refPricePerMillionCompletionTokens: currentSettings.REF_PRICE_PER_MILLION_COMPLETION_TOKENS,
-        currencySymbol: currentSettings.CURRENCY_SYMBOL
-      }
+      pricing: getPricingFromSettings()
     });
   } catch (err) {
     next(err);
@@ -339,8 +352,170 @@ router.get('/models', (req, res, next) => {
   }
 });
 
+/**
+ * 本機 IPC 管理請求分派器：在 Gateway HTTP Port 停止時，直接操作本機服務與 SQLite。
+ */
+async function handleLocalAdminRequest({ method = 'GET', path: rawPath = '', body = {} } = {}) {
+  const requestId = `ipc-${crypto.randomUUID().slice(0, 8)}`;
+  const parsedUrl = new URL(rawPath || '/', 'http://127.0.0.1');
+  const { pathname, searchParams } = parsedUrl;
+  const upperMethod = String(method || 'GET').toUpperCase();
+  const payload = body && typeof body === 'object' ? body : {};
+
+  try {
+    // 日誌查詢
+    if (upperMethod === 'GET' && pathname === '/api/logs') {
+      return { ok: true, status: 200, data: activeLogs };
+    }
+
+    // 設定參數
+    if (upperMethod === 'GET' && pathname === '/api/settings') {
+      return { ok: true, status: 200, data: settingsService.getFormattedSettings() };
+    }
+    if (upperMethod === 'POST' && pathname === '/api/settings') {
+      return { ok: true, status: 200, data: settingsService.updateSettings(payload, requestId) };
+    }
+
+    // Token 使用量
+    if (upperMethod === 'GET' && pathname === '/api/token-usage') {
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          stats: tokenUsage.getStats(),
+          logs: tokenUsage.getLogs(100),
+          pricing: getPricingFromSettings()
+        }
+      };
+    }
+    if (upperMethod === 'POST' && pathname === '/api/token-usage/clear') {
+      tokenUsage.clear();
+      addLog('info', `已清空 Token 累加計數與使用量日誌。`, { requestId });
+      broadcastEvent('token-usage', { action: 'clear' });
+      return { ok: true, status: 200, data: { success: true } };
+    }
+    if (upperMethod === 'GET' && pathname.startsWith('/api/token-usage/') && pathname !== '/api/token-usage/clear') {
+      const id = decodeURIComponent(pathname.slice('/api/token-usage/'.length));
+      const record = tokenUsage.getDetail(Number(id));
+      if (!record) {
+        return { ok: false, status: 404, data: { error: 'Record not found' } };
+      }
+      return { ok: true, status: 200, data: { ...record, pricing: getPricingFromSettings() } };
+    }
+
+    // API Keys 管理
+    if (upperMethod === 'GET' && pathname === '/api/keys') {
+      return { ok: true, status: 200, data: keyService.getMaskedKeys() };
+    }
+    if (upperMethod === 'POST' && pathname === '/api/keys') {
+      return { ok: true, status: 200, data: keyService.addKey(payload.key, requestId) };
+    }
+    if (upperMethod === 'POST' && pathname === '/api/keys/test') {
+      return { ok: true, status: 200, data: await keyService.testAllKeys(requestId) };
+    }
+    if (upperMethod === 'DELETE' && pathname.startsWith('/api/keys/')) {
+      const id = decodeURIComponent(pathname.slice('/api/keys/'.length));
+      return { ok: true, status: 200, data: keyService.deleteKey(id, requestId) };
+    }
+
+    // 模型管理
+    if (upperMethod === 'GET' && pathname === '/api/models') {
+      const groupIdParam = searchParams.get('groupId');
+      const groupId = groupIdParam ? Number(groupIdParam) : null;
+      return { ok: true, status: 200, data: modelService.getModels(groupId) };
+    }
+    if (upperMethod === 'POST' && pathname === '/api/models') {
+      return { ok: true, status: 200, data: modelService.savePriorityList(payload.models, payload.groupId, requestId) };
+    }
+    if (upperMethod === 'GET' && pathname === '/api/models/groups') {
+      return { ok: true, status: 200, data: modelService.getGroups() };
+    }
+    if (upperMethod === 'POST' && pathname === '/api/models/groups/active') {
+      return { ok: true, status: 200, data: modelService.setActiveGroup(payload.groupId, requestId) };
+    }
+    if (upperMethod === 'GET' && pathname === '/api/models/available') {
+      return { ok: true, status: 200, data: modelService.getAvailable() };
+    }
+    if (upperMethod === 'POST' && pathname === '/api/models/sync') {
+      return { ok: true, status: 200, data: await modelService.syncFromNvidia(requestId) };
+    }
+
+    // Rules 管理
+    if (upperMethod === 'GET' && pathname === '/api/rules') {
+      return { ok: true, status: 200, data: rulesService.getAllRules() };
+    }
+    if (upperMethod === 'POST' && pathname === '/api/rules') {
+      return { ok: true, status: 200, data: rulesService.addRule(payload.title, payload.content, requestId) };
+    }
+    if (upperMethod === 'PUT' && pathname.startsWith('/api/rules/')) {
+      const id = decodeURIComponent(pathname.slice('/api/rules/'.length));
+      return { ok: true, status: 200, data: rulesService.updateRule(id, payload.title, payload.content, requestId) };
+    }
+    if (upperMethod === 'DELETE' && pathname.startsWith('/api/rules/')) {
+      const id = decodeURIComponent(pathname.slice('/api/rules/'.length));
+      return { ok: true, status: 200, data: rulesService.deleteRule(id, requestId) };
+    }
+
+    // 統計與冷卻重設
+    if (upperMethod === 'GET' && pathname === '/api/stats') {
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          hourly: stats.getHourlyStats(),
+          keysCount: keyService.getAllKeys().length,
+          activeKeysCount: keyService.getActiveKeys().length,
+          modelsCount: modelService.getModels().length
+        }
+      };
+    }
+    if (upperMethod === 'POST' && pathname === '/api/gateway/reset-cooldowns') {
+      return { ok: true, status: 200, data: modelService.resetCooldowns(requestId) };
+    }
+
+    return { ok: false, status: 404, data: { error: 'Not Found' } };
+  } catch (err) {
+    let statusCode = 500;
+    const errorResponse = {
+      message: err.message || 'Internal Server Error',
+      type: 'api_error',
+      code: 'internal_error'
+    };
+
+    if (err instanceof GatewayError) {
+      statusCode = err.statusCode;
+      errorResponse.message = err.message;
+      errorResponse.type = err.type;
+      errorResponse.code = err.code;
+      if (err.details) {
+        errorResponse.details = err.details;
+      }
+    } else if (err.status || err.statusCode) {
+      statusCode = err.status || err.statusCode;
+    }
+
+    if (requestId) {
+      errorResponse.requestId = requestId;
+    }
+
+    logger.error(`[IPC HTTP ${statusCode}] ${errorResponse.message}`, {
+      requestId,
+      statusCode,
+      type: errorResponse.type,
+      code: errorResponse.code,
+      path: pathname,
+      method: upperMethod,
+      stack: statusCode >= 500 ? err.stack : undefined
+    });
+
+    return { ok: false, status: statusCode, data: { error: errorResponse } };
+  }
+}
+
 router.startHealthBroadcast = startHealthBroadcast;
 router.stopHealthBroadcast = stopHealthBroadcast;
+router.isHealthBroadcastActive = () => Boolean(healthBroadcastTimer);
+router.handleLocalAdminRequest = handleLocalAdminRequest;
 
 module.exports = router;
 

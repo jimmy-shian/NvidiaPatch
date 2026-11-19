@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   restartGateway: () => ipcRenderer.invoke('restart-gateway'),
   getGatewayState: () => ipcRenderer.invoke('get-gateway-state'),
   isGatewayRunning: () => ipcRenderer.invoke('is-gateway-running'),
+  adminRequest: (request) => ipcRenderer.invoke('admin-api-request', request),
 
   // Windows 開機自啟動
   getAutoStart: () => ipcRenderer.invoke('get-auto-start'),

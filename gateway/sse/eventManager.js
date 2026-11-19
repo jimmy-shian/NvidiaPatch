@@ -6,7 +6,35 @@ class SseConnectionPool {
     this.heartbeatIntervalMs = options.heartbeatIntervalMs || 15000;
     this.connections = new Map(); // id -> { id, res, req, connectedAt, ip, lastActive }
     this.heartbeatTimer = null;
-    this._startHeartbeat();
+    this.connectionListeners = new Set();
+  }
+
+  onConnectionChange(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this.connectionListeners.add(listener);
+    return () => {
+      this.connectionListeners.delete(listener);
+    };
+  }
+
+  _syncLifecycle() {
+    const count = this.connections.size;
+    if (count === 0) {
+      if (this.heartbeatTimer) {
+        clearInterval(this.heartbeatTimer);
+        this.heartbeatTimer = null;
+      }
+    } else if (!this.heartbeatTimer) {
+      this._startHeartbeat();
+    }
+
+    for (const listener of this.connectionListeners) {
+      try {
+        listener(count);
+      } catch (_) {
+        // ignore listener error
+      }
+    }
   }
 
   // 為了向後相容部分直接存取 clients 的邏輯
@@ -47,9 +75,12 @@ class SseConnectionPool {
     };
 
     this.connections.set(connectionId, clientInfo);
+    this._syncLifecycle();
 
     const cleanup = () => {
-      this.connections.delete(connectionId);
+      if (this.connections.delete(connectionId)) {
+        this._syncLifecycle();
+      }
     };
 
     res.on('close', cleanup);
@@ -69,6 +100,7 @@ class SseConnectionPool {
     const conn = this.connections.get(id);
     if (!conn) return;
     this.connections.delete(id);
+    this._syncLifecycle();
     try {
       if (!conn.res.writableEnded) {
         conn.res.write(`event: error\ndata: ${JSON.stringify({ message: reason })}\n\n`);
@@ -102,6 +134,9 @@ class SseConnectionPool {
     for (const id of toDelete) {
       this.connections.delete(id);
     }
+    if (toDelete.length > 0) {
+      this._syncLifecycle();
+    }
   }
 
   /**
@@ -126,6 +161,9 @@ class SseConnectionPool {
     for (const id of toDelete) {
       this.connections.delete(id);
     }
+    if (toDelete.length > 0) {
+      this._syncLifecycle();
+    }
   }
 
   /**
@@ -148,6 +186,7 @@ class SseConnectionPool {
       }
     }
     this.connections.clear();
+    this._syncLifecycle();
   }
 
   /**

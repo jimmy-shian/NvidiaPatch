@@ -31,15 +31,17 @@ function createGatewayApp() {
 
 function closeGatewayResources() {
   try {
-    const adminRouter = require('./gateway/routes/adminRoutes');
-    if (typeof adminRouter.stopHealthBroadcast === 'function') {
-      adminRouter.stopHealthBroadcast();
+    const adminRoutesPath = require.resolve('./gateway/routes/adminRoutes');
+    const cachedAdminRouter = require.cache[adminRoutesPath];
+    if (cachedAdminRouter && cachedAdminRouter.exports && typeof cachedAdminRouter.exports.stopHealthBroadcast === 'function') {
+      cachedAdminRouter.exports.stopHealthBroadcast();
     }
   } catch (_) {}
   try {
-    const eventManager = require('./gateway/sse/eventManager');
-    if (typeof eventManager.closeAll === 'function') {
-      eventManager.closeAll();
+    const eventManagerPath = require.resolve('./gateway/sse/eventManager');
+    const cachedEventManager = require.cache[eventManagerPath];
+    if (cachedEventManager && cachedEventManager.exports && typeof cachedEventManager.exports.closeAll === 'function') {
+      cachedEventManager.exports.closeAll();
     }
   } catch (_) {}
 }

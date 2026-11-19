@@ -5,7 +5,6 @@ const { execFile } = require('child_process');
 
 // 解決 Windows 上 Electron 視窗拖曳卡頓與 GPU 相關的黑屏/閃爍問題
 app.commandLine.appendSwitch('disable-gpu-sandbox');
-app.commandLine.appendSwitch('disable-background-timer-throttling');
 
 // 本 App 為系統匣常駐的輕量 HTTP 服務 + React UI，停用硬體加速可省下整個 GPU 程序
 app.disableHardwareAcceleration();
@@ -19,7 +18,14 @@ if (!gotTheLock) {
 }
 
 const { initDatabase, ensureDatabase, isDatabaseReady, closeDatabase, rules, settings } = require('./database');
-const { createGatewayApp, closeGatewayResources, startGatewayResources } = require('./gateway');
+
+let gatewayModule = null;
+function getGatewayModule() {
+  if (!gatewayModule) {
+    gatewayModule = require('./gateway');
+  }
+  return gatewayModule;
+}
 
 // Gateway 狀態定義
 const GatewayState = {
@@ -92,7 +98,9 @@ function trackConnections(srv) {
 
 // 安全關閉伺服器與其所有連線，徹底釋放 TCP Port
 function closeServerAndSockets(cb) {
-  closeGatewayResources();
+  if (gatewayModule && typeof gatewayModule.closeGatewayResources === 'function') {
+    gatewayModule.closeGatewayResources();
+  }
 
   if (!server) {
     gatewaySockets.clear();
@@ -167,7 +175,9 @@ async function startGatewayServer() {
     console.error('[Gateway] 資料庫尚未就緒，放棄本次啟動。');
     gatewayState = GatewayState.ERROR;
     lastGatewayError = '資料庫尚未就緒（可能前一次實例仍在佔用），請稍候重試或重新啟動整個應用程式。';
-    closeGatewayResources();
+    if (gatewayModule && typeof gatewayModule.closeGatewayResources === 'function') {
+      gatewayModule.closeGatewayResources();
+    }
     broadcastGatewayState();
     updateTrayMenu();
 
@@ -186,6 +196,7 @@ async function startGatewayServer() {
 
   return new Promise((resolve) => {
     try {
+      const { createGatewayApp, closeGatewayResources, startGatewayResources } = getGatewayModule();
       startGatewayResources();
       const gatewayAppInstance = createGatewayApp();
       const srv = gatewayAppInstance.listen(portToUse, '0.0.0.0', () => {
@@ -234,7 +245,9 @@ async function startGatewayServer() {
       server = null;
       gatewayState = GatewayState.ERROR;
       lastGatewayError = err.message;
-      closeGatewayResources();
+      if (gatewayModule && typeof gatewayModule.closeGatewayResources === 'function') {
+        gatewayModule.closeGatewayResources();
+      }
 
       broadcastGatewayState();
       updateTrayMenu();
@@ -408,6 +421,16 @@ function ensureMainWindow() {
   return mainWindow;
 }
 
+function showMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    if (!mainWindow.isVisible()) mainWindow.show();
+    mainWindow.focus();
+    return mainWindow;
+  }
+  return ensureMainWindow();
+}
+
 function createMainWindow(isHiddenStartup = false) {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -420,7 +443,7 @@ function createMainWindow(isHiddenStartup = false) {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      backgroundThrottling: false
+      backgroundThrottling: true
     },
     show: false
   });
@@ -434,22 +457,20 @@ function createMainWindow(isHiddenStartup = false) {
   }
 
   mainWindow.once('ready-to-show', () => {
-    if (!isHiddenStartup) {
+    if (!isHiddenStartup && mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.show();
+      mainWindow.focus();
     }
   });
 
-  mainWindow.on('close', (event) => {
-    if (!isQuitting) {
-      event.preventDefault();
-      mainWindow.hide();
-      if (tray) {
-        tray.displayBalloon({
-          title: 'NVIDIA NIM Gateway',
-          content: '服務已最小化至系統列，繼續在背景待命。',
-          icon: appIcon
-        });
-      }
+  // 關閉視窗時直接銷毀 BrowserWindow 以結束 Renderer 程序，釋放背景 CPU 與記憶體
+  mainWindow.on('close', () => {
+    if (!isQuitting && tray) {
+      tray.displayBalloon({
+        title: 'NVIDIA NIM Gateway',
+        content: '服務已最小化至系統列，已釋放視窗背景資源。',
+        icon: appIcon
+      });
     }
   });
 
@@ -517,14 +538,7 @@ function updateTrayMenu() {
       { 
         label: '🖥️ 開啟主畫面', 
         click: () => {
-          const win = ensureMainWindow();
-          win.show();
-          win.focus();
-          if (gatewayState === GatewayState.STOPPED || gatewayState === GatewayState.ERROR) {
-            startGatewayServer().catch((err) => {
-              console.error('[Tray] Failed to start gateway:', err.message);
-            });
-          }
+          showMainWindow();
         } 
       },
       { type: 'separator' },
@@ -600,34 +614,16 @@ function createTray() {
   updateTrayMenu();
 
   tray.on('double-click', () => {
-    const win = ensureMainWindow();
-    win.show();
-    win.focus();
-    if (gatewayState === GatewayState.STOPPED || gatewayState === GatewayState.ERROR) {
-      startGatewayServer().catch((err) => {
-        console.error('[Tray] Failed to start gateway:', err.message);
-      });
-    }
+    showMainWindow();
   });
 }
 
 // 監聽第二個實例啟動（例如已有背景實例時使用者再次雙擊 EXE）
-app.on('second-instance', () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    if (!mainWindow.isVisible()) mainWindow.show();
-    mainWindow.focus();
-  } else {
-    // 背景常駐時視窗尚未建立：直接建立並顯示，回應用戶再次啟動的意圖
-    const win = ensureMainWindow();
-    win.show();
-    win.focus();
+app.on('second-instance', (_event, commandLine) => {
+  if (Array.isArray(commandLine) && (commandLine.includes('--hidden') || commandLine.includes('--autostart'))) {
+    return;
   }
-  if (gatewayState === GatewayState.STOPPED || gatewayState === GatewayState.ERROR) {
-    startGatewayServer().catch((err) => {
-      console.error('[SecondInstance] Failed to start gateway:', err.message);
-    });
-  }
+  showMainWindow();
 });
 
 // IPC 監聽
@@ -650,7 +646,9 @@ ipcMain.on('window-minimize', () => {
 });
 
 ipcMain.on('window-hide', () => {
-  if (mainWindow) mainWindow.hide();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.close();
+  }
 });
 
 ipcMain.on('app-exit', async () => {
@@ -694,6 +692,23 @@ ipcMain.handle('get-gateway-state', () => {
 
 ipcMain.handle('is-gateway-running', () => {
   return gatewayState === GatewayState.RUNNING && Boolean(server && server.listening);
+});
+
+// 本機管理 API IPC 分派通道（不依賴 Gateway HTTP Port 4000 是否開啟）
+ipcMain.handle('admin-api-request', async (_event, request) => {
+  const dbReady = await ensureDatabase(dbPath);
+  if (!dbReady) {
+    return {
+      ok: false,
+      status: 503,
+      data: { error: '資料庫尚未就緒，請稍候再試。' }
+    };
+  }
+  const adminRouter = require('./gateway/routes/adminRoutes');
+  if (gatewayState !== GatewayState.RUNNING && typeof adminRouter.stopHealthBroadcast === 'function') {
+    adminRouter.stopHealthBroadcast();
+  }
+  return await adminRouter.handleLocalAdminRequest(request || {});
 });
 
 // Windows 開機自啟動 Invoke Handlers
@@ -742,27 +757,45 @@ app.whenReady().then(async () => {
   createTray();
 
   if (isHiddenStartup) {
-    // 背景常駐：不建立視窗，只留 main process + 系統匣，並正常啟動 Gateway 與資料庫連線。
-    // 視窗改由托盤「開啟主畫面」/ 雙擊 / second-instance 延遲建立。
-    console.log('[Startup] Launched in hidden background mode. No window created (process-lite). Starting Gateway server...');
+    // 背景常駐：不建立視窗，不啟動 Gateway Server，只留 main process + 系統匣。
+    // 視窗改由托盤「開啟主畫面」/ 雙擊 / second-instance 延遲建立；Port 由使用者手動啟動。
+    console.log('[Startup] Launched in hidden background mode. No window created. Gateway server remains STOPPED.');
+    gatewayState = GatewayState.STOPPED;
+    lastGatewayError = null;
+    updateTrayMenu();
   } else {
     console.log('[Startup] Launched in normal mode. Starting Gateway server...');
-    ensureMainWindow();
+    const win = showMainWindow();
+    // 等主視窗首次繪製完成再載入 Gateway 模組（附短逾時保底），避免同步 require 阻塞視窗顯示
+    let gatewayTriggered = false;
+    const triggerInitialGatewayStart = () => {
+      if (gatewayTriggered || isQuitting) return;
+      gatewayTriggered = true;
+      startGatewayServer().catch((err) => {
+        console.error('[Startup] Failed to start gateway:', err.message);
+      });
+    };
+    const fallbackTimer = setTimeout(triggerInitialGatewayStart, 500);
+    if (win && !win.isDestroyed()) {
+      win.once('ready-to-show', () => {
+        clearTimeout(fallbackTimer);
+        setImmediate(triggerInitialGatewayStart);
+      });
+    } else {
+      clearTimeout(fallbackTimer);
+      triggerInitialGatewayStart();
+    }
   }
 
-  startGatewayServer().catch((err) => {
-    console.error('[Startup] Failed to start gateway:', err.message);
-  });
-
   app.on('activate', () => {
-    ensureMainWindow();
+    showMainWindow();
   });
 }).catch((err) => {
   console.error('[Startup] 應用程式啟動時發生未捕獲異常：', err);
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (isQuitting && process.platform !== 'darwin') {
     app.quit();
   }
 });
@@ -773,7 +806,9 @@ app.on('before-quit', () => {
 
 app.on('will-quit', () => {
   if (server) {
-    closeGatewayResources();
+    if (gatewayModule && typeof gatewayModule.closeGatewayResources === 'function') {
+      gatewayModule.closeGatewayResources();
+    }
     try {
       server.close();
     } catch (_) {}

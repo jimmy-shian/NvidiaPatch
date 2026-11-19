@@ -6,7 +6,7 @@ const LOG_FLUSH_MS = 1000;
 const STATE_FLUSH_MS = 5000;
 const MAX_PENDING_LOGS = 100;
 
-export default function useRealtimeEvents(gatewayUrl, adminToken, handlers) {
+export default function useRealtimeEvents(gatewayUrl, adminToken, handlers, enabled = true) {
   const [connected, setConnected] = useState(false);
   const esRef = useRef(null);
   const intervalRef = useRef(null);
@@ -144,7 +144,7 @@ export default function useRealtimeEvents(gatewayUrl, adminToken, handlers) {
   }, [flushLogs, flushStateUpdates]);
 
   const connect = useCallback(() => {
-    if (!adminToken) return;
+    if (!adminToken || !enabled) return;
 
     if (esRef.current) {
       try { esRef.current.close(); } catch (_) {}
@@ -278,31 +278,41 @@ export default function useRealtimeEvents(gatewayUrl, adminToken, handlers) {
     }
     es.addEventListener('connected', onOpen);
 
-  }, [gatewayUrl, adminToken, requestUpdate]);
+  }, [gatewayUrl, adminToken, requestUpdate, enabled]);
+
+  const cleanupConnection = useCallback(() => {
+    if (retryTimeoutRef.current) {
+      clearTimeout(retryTimeoutRef.current);
+      retryTimeoutRef.current = null;
+    }
+    if (logFlushTimeoutRef.current) {
+      clearTimeout(logFlushTimeoutRef.current);
+      logFlushTimeoutRef.current = null;
+    }
+    if (stateFlushTimeoutRef.current) {
+      clearTimeout(stateFlushTimeoutRef.current);
+      stateFlushTimeoutRef.current = null;
+    }
+    if (esRef.current) {
+      esRef.current.close();
+      esRef.current = null;
+    }
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+    retryCountRef.current = 0;
+    setConnected(false);
+  }, []);
 
   useEffect(() => {
+    if (!enabled) {
+      cleanupConnection();
+      return;
+    }
     connect();
-    return () => {
-      if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
-      if (logFlushTimeoutRef.current) {
-        clearTimeout(logFlushTimeoutRef.current);
-        logFlushTimeoutRef.current = null;
-      }
-      if (stateFlushTimeoutRef.current) {
-        clearTimeout(stateFlushTimeoutRef.current);
-        stateFlushTimeoutRef.current = null;
-      }
-      if (esRef.current) {
-        esRef.current.close();
-        esRef.current = null;
-      }
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-      setConnected(false);
-    };
-  }, [connect]);
+    return cleanupConnection;
+  }, [connect, enabled, cleanupConnection]);
 
   return connected;
 }

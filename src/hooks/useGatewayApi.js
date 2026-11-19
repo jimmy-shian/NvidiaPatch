@@ -14,6 +14,30 @@ function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
   });
 }
 
+function extractApiError(data, fallback) {
+  if (typeof data?.error === 'string' && data.error) {
+    return data.error;
+  }
+  if (data?.error && typeof data.error === 'object') {
+    if (Array.isArray(data.error.details) && data.error.details.length > 0) {
+      return data.error.details.join('; ');
+    }
+    if (typeof data.error.details === 'string' && data.error.details) {
+      return data.error.details;
+    }
+    if (data.error.message) {
+      return data.error.message;
+    }
+  }
+  if (Array.isArray(data?.details) && data.details.length > 0) {
+    return data.details.join('; ');
+  }
+  if (typeof data?.details === 'string' && data.details) {
+    return data.details;
+  }
+  return fallback;
+}
+
 export default function useGatewayApi(gatewayUrl, adminToken) {
   const authHeaders = useCallback(() => ({
     'Content-Type': 'application/json',
@@ -21,6 +45,32 @@ export default function useGatewayApi(gatewayUrl, adminToken) {
   }), [adminToken]);
 
   const apiFetch = useCallback(async (path, options = {}, timeoutMs = FETCH_TIMEOUT_MS) => {
+    if (typeof window !== 'undefined' && typeof window.electronAPI?.adminRequest === 'function') {
+      let parsedBody = options.body;
+      if (typeof options.body === 'string') {
+        try {
+          parsedBody = JSON.parse(options.body);
+        } catch (_) {
+          parsedBody = options.body;
+        }
+      }
+      const ipcResult = await window.electronAPI.adminRequest({
+        method: (options.method || 'GET').toUpperCase(),
+        path,
+        body: parsedBody
+      });
+      const status = Number(ipcResult?.status) || (ipcResult?.ok ? 200 : 500);
+      if (status === 401) {
+        throw new Error('AUTH_REQUIRED');
+      }
+      return {
+        ok: Boolean(ipcResult?.ok),
+        status,
+        json: async () => ipcResult?.data,
+        text: async () => (typeof ipcResult?.data === 'string' ? ipcResult.data : JSON.stringify(ipcResult?.data ?? ''))
+      };
+    }
+
     const res = await fetchWithTimeout(`${gatewayUrl}${path}`, {
       ...options,
       headers: {
@@ -47,7 +97,7 @@ export default function useGatewayApi(gatewayUrl, adminToken) {
     });
     if (res.ok) return await res.json();
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || `Add key failed: ${res.status}`);
+    throw new Error(extractApiError(data, `Add key failed: ${res.status}`));
   }, [apiFetch]);
 
   const deleteKey = useCallback(async (id) => {
@@ -103,7 +153,7 @@ export default function useGatewayApi(gatewayUrl, adminToken) {
     const res = await apiFetch('/api/models/sync', { method: 'POST' }, 60000);
     if (res.ok) return await res.json();
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || `Sync failed: ${res.status}`);
+    throw new Error(extractApiError(data, `Sync failed: ${res.status}`));
   }, [apiFetch]);
 
   const fetchRules = useCallback(async () => {
@@ -119,7 +169,7 @@ export default function useGatewayApi(gatewayUrl, adminToken) {
     });
     if (res.ok) return await res.json();
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || `Add rule failed: ${res.status}`);
+    throw new Error(extractApiError(data, `Add rule failed: ${res.status}`));
   }, [apiFetch]);
 
   const updateRule = useCallback(async (id, title, content) => {
@@ -129,7 +179,7 @@ export default function useGatewayApi(gatewayUrl, adminToken) {
     });
     if (res.ok) return await res.json();
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || `Update rule failed: ${res.status}`);
+    throw new Error(extractApiError(data, `Update rule failed: ${res.status}`));
   }, [apiFetch]);
 
   const deleteRule = useCallback(async (id) => {
@@ -151,7 +201,7 @@ export default function useGatewayApi(gatewayUrl, adminToken) {
     });
     if (res.ok) return await res.json();
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || data.details?.join('; ') || `Save settings failed: ${res.status}`);
+    throw new Error(extractApiError(data, `Save settings failed: ${res.status}`));
   }, [apiFetch]);
 
   const fetchTokenUsage = useCallback(async () => {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RefreshCw, Plus, Trash } from 'lucide-react';
 import ErrorBoundary from '../shared/ErrorBoundary';
@@ -10,12 +10,46 @@ export default function KeysPanel({
   setNewKey,
   keyTestNotice,
   isTestingKeys,
-  currentTimeMs,
   handleTestKeys,
   handleAddKey,
   handleDeleteKey
 }) {
   const { t } = useTranslation();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [isPageVisible, setIsPageVisible] = useState(() => (
+    typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
+  ));
+
+  useEffect(() => {
+    const handleVisibility = () => {
+      const visible = document.visibilityState === 'visible';
+      setIsPageVisible(visible);
+      if (visible) {
+        setNowMs(Date.now());
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
+
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, [keys]);
+
+  const hasActiveCooldown = useMemo(() => {
+    return keys.some((k) => {
+      if (k.status !== 'cooldown' || !k.cooldown_until) return false;
+      return new Date(k.cooldown_until).getTime() > nowMs;
+    });
+  }, [keys, nowMs]);
+
+  useEffect(() => {
+    if (!hasActiveCooldown || !isPageVisible) return undefined;
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [hasActiveCooldown, isPageVisible]);
 
   return (
     <ErrorBoundary name="KeysPanel">
@@ -89,7 +123,7 @@ export default function KeysPanel({
                   let statusText = t('keys.active');
                   if (k.status === 'cooldown') {
                     const cooldownUntilMs = k.cooldown_until ? new Date(k.cooldown_until).getTime() : 0;
-                    const secLeft = Math.max(0, Math.ceil((cooldownUntilMs - currentTimeMs) / 1000));
+                    const secLeft = Math.max(0, Math.ceil((cooldownUntilMs - nowMs) / 1000));
                     if (secLeft > 0) {
                       badgeClass = 'badge-cooldown';
                       statusText = t('keys.cooldown', { sec: secLeft });
