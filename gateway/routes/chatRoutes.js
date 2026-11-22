@@ -22,6 +22,8 @@ const { createChatContext, resolveRetryLimits } = require('../chat/context/chatC
 const { createFakeStreamController } = require('../chat/response/fakeStream');
 const { dispatchRequest, handleDispatchError } = require('../chat/dispatch/dispatchRequest');
 const { handleTestChat } = require('../chat/testChat');
+const { getAllModelCapabilities, probeModelVision } = require('../utils/modelCapabilities');
+const { getAllVerifiedModelAliases } = require('../utils/modelResolver');
 
 const router = express.Router();
 
@@ -92,6 +94,22 @@ router.post('/v1/chat/completions', async (req, res) => {
 
 router.post('/api/test/chat', requireAdminAuth, async (req, res) => {
   await handleTestChat(req, res);
+});
+
+router.get('/api/models/capabilities', requireAdminAuth, (_req, res) => {
+  res.json({
+    capabilities: getAllModelCapabilities(),
+    aliases: getAllVerifiedModelAliases()
+  });
+});
+
+router.post('/api/test/probe-vision', requireAdminAuth, async (req, res) => {
+  const { model, force } = req.body || {};
+  if (!model || typeof model !== 'string') {
+    return res.status(400).json({ error: 'Model ID is required' });
+  }
+  const result = await probeModelVision(model, { force: Boolean(force) });
+  res.json(result);
 });
 
 module.exports = router;

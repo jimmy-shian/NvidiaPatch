@@ -7,6 +7,8 @@ const { GatewayError } = require('../errors/GatewayError');
 const { requireAdminAuth, requireSseAuth } = require('../middleware/auth');
 const { resolveModelGroupFromRequest, buildOpenAiModelsListForGroup } = require('../utils/modelGroup');
 const { broadcastEvent } = require('../utils/broadcast');
+const { getAllModelCapabilities } = require('../utils/modelCapabilities');
+const { getAllVerifiedModelAliases } = require('../utils/modelResolver');
 
 const keyService = require('../services/KeyService');
 const modelService = require('../services/ModelService');
@@ -435,6 +437,16 @@ async function handleLocalAdminRequest({ method = 'GET', path: rawPath = '', bod
     }
     if (upperMethod === 'GET' && pathname === '/api/models/available') {
       return { ok: true, status: 200, data: modelService.getAvailable() };
+    }
+    if (upperMethod === 'GET' && pathname === '/api/models/capabilities') {
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          capabilities: getAllModelCapabilities(),
+          aliases: getAllVerifiedModelAliases()
+        }
+      };
     }
     if (upperMethod === 'POST' && pathname === '/api/models/sync') {
       return { ok: true, status: 200, data: await modelService.syncFromNvidia(requestId) };

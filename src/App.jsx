@@ -107,7 +107,25 @@ export default function App() {
     isChatting,
     selectedSkillIds,
     setSelectedSkillIds,
-    handleSendTestMessage
+    attachedImages,
+    addImageAttachment,
+    removeImageAttachment,
+    reasoningEffort,
+    setReasoningEffort,
+    maxTokens,
+    setMaxTokens,
+    temperature,
+    setTemperature,
+    modelCapabilities,
+    verifiedModelAliases,
+    isProbingVision,
+    handleProbeVision,
+    handleSendTestMessage,
+    handleStopGeneration,
+    handleClearChat,
+    handleEditMessage,
+    handleResendMessage,
+    handleDeleteMessage
   } = usePlaygroundChat(GATEWAY_URL, adminToken);
 
   const fetchDataPromiseRef = useRef(null);
@@ -624,7 +642,26 @@ export default function App() {
             isChatting={isChatting}
             selectedSkillIds={selectedSkillIds}
             setSelectedSkillIds={setSelectedSkillIds}
+            attachedImages={attachedImages}
+            addImageAttachment={addImageAttachment}
+            removeImageAttachment={removeImageAttachment}
+            reasoningEffort={reasoningEffort}
+            setReasoningEffort={setReasoningEffort}
+            maxTokens={maxTokens}
+            setMaxTokens={setMaxTokens}
+            temperature={temperature}
+            setTemperature={setTemperature}
+            modelCapabilities={modelCapabilities}
+            verifiedModelAliases={verifiedModelAliases}
+            isProbingVision={isProbingVision}
+            handleProbeVision={handleProbeVision}
             handleSendTestMessage={handleSendTestMessage}
+            handleStopGeneration={handleStopGeneration}
+            handleClearChat={handleClearChat}
+            handleEditMessage={handleEditMessage}
+            handleResendMessage={handleResendMessage}
+            handleDeleteMessage={handleDeleteMessage}
+            showToast={showToast}
           />
         )}
 

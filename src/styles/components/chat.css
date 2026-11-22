@@ -118,3 +118,272 @@
   color: var(--text-muted);
   letter-spacing: 0.5px;
 }
+
+/* Playground 互動控制樣式 */
+.playground-mapping-hint {
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg-active);
+  color: var(--text-active);
+  border: 1px solid var(--border-active);
+}
+
+.playground-params-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  align-items: flex-end;
+}
+
+.playground-param-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.playground-param-input {
+  width: 140px;
+  height: 34px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+.playground-msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  opacity: 0.72;
+  transition: opacity 150ms ease;
+}
+
+.playground-msg-row:hover .playground-msg-actions,
+.playground-msg-actions:focus-within {
+  opacity: 1;
+}
+
+.playground-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.playground-action-btn:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  border-color: var(--border-color);
+}
+
+.playground-action-btn.is-danger:hover:not(:disabled) {
+  background: var(--bg-inactive);
+  color: var(--text-inactive);
+  border-color: var(--border-inactive);
+}
+
+.playground-action-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.playground-status-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 9999px;
+}
+
+.playground-status-pill.is-aborted {
+  background: var(--bg-cooldown);
+  color: var(--text-cooldown);
+  border: 1px solid var(--border-cooldown);
+}
+
+.playground-edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.playground-edit-textarea {
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  resize: vertical;
+  min-height: 68px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border-color: var(--border-color);
+}
+
+.playground-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.playground-mini-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+  gap: 5px;
+}
+
+.playground-icon-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.playground-msg-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.playground-msg-image-link {
+  display: inline-block;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  max-width: 220px;
+  max-height: 180px;
+}
+
+.playground-msg-image {
+  display: block;
+  max-width: 220px;
+  max-height: 180px;
+  object-fit: cover;
+}
+
+.playground-attachments-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+}
+
+.playground-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  max-width: 220px;
+}
+
+.playground-attachment-thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.playground-attachment-name {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.playground-attachment-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.playground-attachment-remove:hover:not(:disabled) {
+  background: var(--bg-inactive);
+  color: var(--text-inactive);
+}
+
+.playground-image-url-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.playground-vision-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  transition: filter 140ms ease, border-color 140ms ease;
+}
+
+.playground-vision-badge:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.playground-vision-badge:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.playground-vision-badge.is-supported {
+  background: var(--bg-active);
+  color: var(--text-active);
+  border-color: var(--border-active);
+}
+
+.playground-vision-badge.is-unsupported {
+  background: var(--bg-cooldown);
+  color: var(--text-cooldown);
+  border-color: var(--border-cooldown);
+}
+
+.playground-vision-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  background: var(--bg-cooldown);
+  color: var(--text-cooldown);
+  border: 1px solid var(--border-cooldown);
+}

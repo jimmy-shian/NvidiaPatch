@@ -10,31 +10,40 @@
 
 const { apiKeys, settings } = require('../../database');
 const { addLog } = require('../logs/logger');
-const { sanitizeChatCompletionBody } = require('../utils/sanitize');
+const { sanitizeChatCompletionBody, applyGlmReasoningConversion } = require('../utils/sanitize');
 const { smartValidate, formatValidationIssue, isUpstreamErrorContent, extractUpstreamErrorDetail } = require('../engine/contentValidator');
 const ContentValidationError = require('../errors/ContentValidationError');
 const { resolveChatCompletionsUrl, isCustomUpstreamUrl } = require('../utils/urlHelper');
-const { resolveUpstreamModelId } = require('../utils/modelResolver');
+const {
+  generateModelIdCandidates,
+  rememberResolvedModelId,
+  forgetResolvedModelId
+} = require('../utils/modelResolver');
+const {
+  hasImageContent,
+  isUnsupportedVisionError,
+  repackageMessagesWithoutImages,
+  getModelCapability,
+  observeVisionResult
+} = require('../utils/modelCapabilities');
 const { isContextLimitError } = require('./upstream/sendSingleRequest');
 
 async function handleTestChat(req, res) {
-  const { model, messages, stream, response_format } = req.body;
-  const upstreamModel = resolveUpstreamModelId(model);
-  if (upstreamModel !== model) {
-    addLog('info', `[模型測試] 模型 ID「${model}」已自動進行符號容錯對齊，上游替換為標準 ID「${upstreamModel}」。`);
+  const { model, messages, stream } = req.body;
+  if (!model || !messages || !Array.isArray(messages)) {
+    return res.status(400).json({ error: 'Model and messages array are required' });
   }
+
   const currentSettings = settings.get();
   const enableContentValidation = currentSettings.ENABLE_CONTENT_VALIDATION;
   const rawBaseUrl = currentSettings.NVIDIA_API_URL || process.env.NVIDIA_API_URL || 'https://integrate.api.nvidia.com/v1';
   const targetUrl = resolveChatCompletionsUrl(rawBaseUrl);
   const isCustomUrl = isCustomUpstreamUrl(rawBaseUrl);
+  const candidateModels = isCustomUrl ? [model] : generateModelIdCandidates(model);
 
-  if (!model || !messages || !Array.isArray(messages)) {
-    return res.status(400).json({ error: 'Model and messages array are required' });
-  }
-
-  const sanitized = sanitizeChatCompletionBody({ model, messages, stream, response_format });
+  const sanitized = sanitizeChatCompletionBody(req.body, { nvidiaEndpoint: !isCustomUrl });
   const cleanMessages = sanitized.messages;
+  const requestHasImages = hasImageContent(cleanMessages);
 
   let activeKeys = apiKeys.getActiveKeys();
   if (activeKeys.length === 0) {
@@ -45,7 +54,7 @@ async function handleTestChat(req, res) {
     }
   }
 
-  async function attemptTestChat(keyIndex) {
+  async function attemptTestChat(keyIndex, candIdx = 0, stripImages = false) {
     if (res.destroyed || res.writableEnded) {
       return;
     }
@@ -61,9 +70,35 @@ async function handleTestChat(req, res) {
       });
     }
 
+    const upstreamModel = candidateModels[candIdx] || model;
+    if (candIdx === 0 && !stripImages && upstreamModel !== model) {
+      addLog('info', `[模型測試] 模型 ID「${model}」依規則優先嘗試上游 ID「${upstreamModel}」。`);
+    }
+
+    const knownUnsupportedVision = requestHasImages && !stripImages && getModelCapability(upstreamModel)?.supportsVision === false;
+    const effectiveStripImages = stripImages || knownUnsupportedVision;
+    const effectiveMessages = effectiveStripImages
+      ? repackageMessagesWithoutImages(cleanMessages, upstreamModel)
+      : cleanMessages;
+
+    if (knownUnsupportedVision) {
+      addLog('info', `[模型測試] 模型「${upstreamModel}」已知不支援圖片上傳功能，略過圖片並送出文字與提示。`);
+    }
+
+    const forwardBody = {
+      ...sanitized,
+      model: upstreamModel,
+      messages: effectiveMessages,
+      stream: !!stream,
+      temperature: sanitized.temperature !== undefined ? sanitized.temperature : 1
+    };
+    if (!isCustomUrl && upstreamModel.toLowerCase().includes('glm')) {
+      applyGlmReasoningConversion(forwardBody, upstreamModel);
+    }
+
     const selectedKey = activeKeys[keyIndex];
     const isNumericKey = typeof selectedKey.id === 'number';
-    addLog('info', `[模型測試] 使用 Key ...${selectedKey.key_value.substring(selectedKey.key_value.length - 8)} 測試模型「${model}」（第 ${keyIndex + 1}/${activeKeys.length} 把）。`);
+    addLog('info', `[模型測試] 使用 Key ...${selectedKey.key_value.substring(selectedKey.key_value.length - 8)} 測試模型「${upstreamModel}」（第 ${keyIndex + 1}/${activeKeys.length} 把）。`);
 
     const abortController = new AbortController();
     const testTimeoutMs = settings.get().TEST_TIMEOUT_MS || 60000;
@@ -71,6 +106,7 @@ async function handleTestChat(req, res) {
 
     let isTimedOut = false;
     let isClientDisconnected = false;
+    let activeReader = null;
 
     const timeoutId = setTimeout(() => {
       isTimedOut = true;
@@ -81,6 +117,16 @@ async function handleTestChat(req, res) {
       if (!res.writableEnded) {
         isClientDisconnected = true;
         abortController.abort();
+        if (activeReader) {
+          activeReader.cancel().catch(() => {});
+        }
+      }
+    };
+    const cleanupCloseListener = () => {
+      if (typeof res.off === 'function') {
+        res.off('close', onClientClose);
+      } else if (typeof res.removeListener === 'function') {
+        res.removeListener('close', onClientClose);
       }
     };
     if (typeof res.once === 'function') {
@@ -94,31 +140,29 @@ async function handleTestChat(req, res) {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${selectedKey.key_value || 'local-key'}`
         },
-        body: JSON.stringify({
-          ...sanitized,
-          model: upstreamModel,
-          messages: cleanMessages,
-          stream: !!stream,
-          temperature: sanitized.temperature !== undefined ? sanitized.temperature : 1
-        }),
+        body: JSON.stringify(forwardBody),
         signal: abortController.signal
       });
 
       clearTimeout(timeoutId);
-      if (typeof res.off === 'function') {
-        res.off('close', onClientClose);
-      } else if (typeof res.removeListener === 'function') {
-        res.removeListener('close', onClientClose);
-      }
 
       if (!response.ok) {
         const errText = await response.text();
+        cleanupCloseListener();
 
         if (response.status === 404) {
-          addLog('error', `[模型測試] [API 端端點錯誤 (HTTP 404)] 模型「${model}」在端點不存在或不支援：${errText.substring(0, 160)}`);
+          if (!isCustomUrl && candIdx === 0) {
+            forgetResolvedModelId(model);
+          }
+          if (!isCustomUrl && candIdx < candidateModels.length - 1) {
+            addLog('info', `[模型測試] 候選模型 ID「${upstreamModel}」回傳 HTTP 404，依規則重試下一個候選「${candidateModels[candIdx + 1]}」。`);
+            return attemptTestChat(keyIndex, candIdx + 1);
+          }
+          const displayModel = upstreamModel !== model ? `${model} -> ${upstreamModel}` : model;
+          addLog('error', `[模型測試] [API 端端點錯誤 (HTTP 404)] 模型「${displayModel}」在端點不存在或不支援：${errText.substring(0, 160)}`);
           return res.status(404).json({
             error: {
-              message: `[API 端錯誤] 模型「${model}」不存在或端點不支援（HTTP 404）：${errText}`,
+              message: `[API 端錯誤] 模型「${displayModel}」不存在或端點不支援（HTTP 404）：${errText}`,
               type: 'invalid_request_error',
               code: 'model_not_found'
             }
@@ -136,8 +180,18 @@ async function handleTestChat(req, res) {
           });
         }
 
-        if (response.status === 400) {
-          if (isContextLimitError(errText)) {
+        if (response.status === 400 || response.status === 422) {
+          if (!isCustomUrl) {
+            rememberResolvedModelId(model, upstreamModel);
+          }
+          if (requestHasImages && !effectiveStripImages) {
+            observeVisionResult(upstreamModel, { hasImages: true, statusCode: response.status, errText });
+            if (isUnsupportedVisionError(errText)) {
+              addLog('warning', `[模型測試] 模型「${upstreamModel}」不支援圖片上傳功能（HTTP ${response.status}），自動略過圖片並保留文字重送。`);
+              return attemptTestChat(keyIndex, candIdx, true);
+            }
+          }
+          if (response.status === 400 && isContextLimitError(errText)) {
             addLog('warning', `[模型測試] [輸入端長度超限 (HTTP 400)] 模型「${model}」提示詞長度超出上限：${errText.substring(0, 160)}`);
             return res.status(400).json({
               error: {
@@ -147,10 +201,10 @@ async function handleTestChat(req, res) {
               }
             });
           }
-          addLog('warning', `[模型測試] [輸入端格式/參數錯誤 (HTTP 400)] 模型「${model}」收到 HTTP 400：${errText.substring(0, 160)}`);
-          return res.status(400).json({
+          addLog('warning', `[模型測試] [輸入端格式/參數錯誤 (HTTP ${response.status})] 模型「${model}」收到 HTTP ${response.status}：${errText.substring(0, 160)}`);
+          return res.status(response.status).json({
             error: {
-              message: `[輸入端格式錯誤] 請求格式或參數不相容（HTTP 400）：${errText}`,
+              message: `[輸入端格式錯誤] 請求格式或參數不相容（HTTP ${response.status}）：${errText}`,
               type: 'invalid_request_error',
               code: 'invalid_request_error'
             }
@@ -162,14 +216,14 @@ async function handleTestChat(req, res) {
         if (response.status === 401 || response.status === 403) {
           addLog('error', `[模型測試] [API 端金鑰錯誤 (HTTP ${response.status})] Key ID ${selectedKey.id} 授權失敗，已標記為停用。`);
           if (isNumericKey) apiKeys.updateStatus(selectedKey.id, 'inactive', `HTTP ${response.status}: Key revoked/invalid`);
-          return attemptTestChat(keyIndex + 1);
+          return attemptTestChat(keyIndex + 1, candIdx);
         } else if (response.status === 429) {
           addLog('warning', `[模型測試] [API 端速率限制 (HTTP 429)] Key ID ${selectedKey.id} 遇到速率限制，進入 30 秒冷卻。`);
           if (isNumericKey) apiKeys.recordCooldown(selectedKey.id, 30, '429 Rate Limit Exceeded');
-          return attemptTestChat(keyIndex + 1);
+          return attemptTestChat(keyIndex + 1, candIdx);
         } else if (response.status >= 500) {
           addLog('warning', `[模型測試] [API 端伺服器錯誤 (HTTP ${response.status})] 上游伺服器異常，嘗試下一把 Key。`);
-          return attemptTestChat(keyIndex + 1);
+          return attemptTestChat(keyIndex + 1, candIdx);
         }
 
         return res.status(response.status).json({
@@ -181,8 +235,16 @@ async function handleTestChat(req, res) {
         });
       }
 
+      if (!isCustomUrl && rememberResolvedModelId(model, upstreamModel) && upstreamModel !== model) {
+        addLog('info', `[模型測試] 模型「${model}」已驗證對應上游 ID「${upstreamModel}」並寫入暫存。`);
+      }
+      if (requestHasImages && !effectiveStripImages) {
+        observeVisionResult(upstreamModel, { hasImages: true, statusCode: response.status });
+      }
+
       if (stream) {
         const reader = response.body.getReader();
+        activeReader = reader;
         let fullContent = '';
         const noValidation = !enableContentValidation;
         let dataChunkCount = 0;
@@ -222,7 +284,15 @@ async function handleTestChat(req, res) {
 
         async function readTestStream() {
           while (true) {
+            if (isClientDisconnected || res.destroyed || res.writableEnded) {
+              await reader.cancel().catch(() => {});
+              return;
+            }
             const { done, value } = await reader.read();
+            if (isClientDisconnected || res.destroyed || res.writableEnded) {
+              await reader.cancel().catch(() => {});
+              return;
+            }
             if (done) {
               if (!noValidation) {
                 // 1. 檢查上游錯誤
@@ -358,12 +428,18 @@ async function handleTestChat(req, res) {
         try {
           await readTestStream();
         } catch (err) {
+          if (isClientDisconnected || res.destroyed || res.writableEnded) {
+            addLog('warning', `[模型測試] [用戶端中斷] 客戶端已終止串流，停止模型「${model}」測試。`);
+            return;
+          }
           if (err.name === 'ContentValidationError') {
             addLog('error', `[模型測試] 內容在送到前端前校驗失敗（${err.message}），改用下一把 Key 重新生成。`);
+            cleanupCloseListener();
             return attemptTestChat(keyIndex + 1);
           }
           addLog('error', `[模型測試] [API 端串流錯誤] 串流讀取錯誤：${err.message}`);
           if (!res.headersSent) {
+            cleanupCloseListener();
             return res.status(502).json({
               error: {
                 message: `[API 端串流錯誤] 串流讀取錯誤：${err.message}`,
@@ -373,9 +449,13 @@ async function handleTestChat(req, res) {
             });
           }
           try { res.end(); } catch (e) { /* ignore */ }
+        } finally {
+          activeReader = null;
+          cleanupCloseListener();
         }
       } else {
         const json = await response.json();
+        cleanupCloseListener();
         // 非串流：清理假串流字元後再校驗與回傳。
         const stripFake = (c) => {
           if (typeof c === 'string') return c.replace(/\uE000+/g, '');
@@ -416,11 +496,8 @@ async function handleTestChat(req, res) {
       }
     } catch (err) {
       clearTimeout(timeoutId);
-      if (typeof res.off === 'function') {
-        res.off('close', onClientClose);
-      } else if (typeof res.removeListener === 'function') {
-        res.removeListener('close', onClientClose);
-      }
+      activeReader = null;
+      cleanupCloseListener();
 
       if (isClientDisconnected || res.destroyed || res.writableEnded) {
         addLog('warning', `[模型測試] [用戶端中斷] 客戶端已中斷連線，停止模型「${model}」測試。`);

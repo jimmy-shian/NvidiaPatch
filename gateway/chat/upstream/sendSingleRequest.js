@@ -27,7 +27,18 @@ const { apiKeys, stats } = require('../../../database');
 const { addLog } = require('../../logs/logger');
 const { reserveSlot, waitForSlot } = require('../keyQueue');
 const { resolveChatCompletionsUrl, isCustomUpstreamUrl } = require('../../utils/urlHelper');
-const { resolveUpstreamModelId } = require('../../utils/modelResolver');
+const {
+  generateModelIdCandidates,
+  rememberResolvedModelId,
+  forgetResolvedModelId
+} = require('../../utils/modelResolver');
+const {
+  hasImageContent,
+  isUnsupportedVisionError,
+  repackageMessagesWithoutImages,
+  getModelCapability,
+  observeVisionResult
+} = require('../../utils/modelCapabilities');
 const { applyGlmReasoningConversion } = require('../../utils/sanitize');
 
 async function readTextSafely(response) {
@@ -86,26 +97,11 @@ function isServerError(errText) {
 async function sendSingleRequest({ context, model, key, keyIndex, availableKeys, sanitizedBody }) {
   const { requestId, isClientGone, activeConfig, res } = context;
   const modelId = model.model_id;
-  const upstreamModelId = resolveUpstreamModelId(modelId);
-  if (upstreamModelId !== modelId) {
-    addLog('info', `請求 #${requestId}：模型 ID「${modelId}」已自動進行符號容錯對齊，上游替換為標準 ID「${upstreamModelId}」。`);
-  }
-  const REQUEST_TIMEOUT_MS = activeConfig.REQUEST_TIMEOUT_MS;
-
-  // 自訂端點（Ollama / LM Studio / vLLM / LocalAI）不做 NIM 專用過濾與轉換
+  // 自訂端點（Ollama / LM Studio / vLLM / LocalAI）不做 NIM 專用過濾、ID 映射與轉換
   const isNvidiaEndpoint = !isCustomUpstreamUrl(activeConfig?.NVIDIA_API_URL || process.env.NVIDIA_API_URL);
-
-  const forwardBody = {
-    ...sanitizedBody,
-    model: upstreamModelId,
-    temperature: sanitizedBody.temperature !== undefined ? sanitizedBody.temperature : 1
-  };
-
-  // NVIDIA NIM：不認識 OpenAI 標準 reasoning_effort。
-  // GLM 系列改採 chat_template_kwargs.enable_thinking（Bug 4 修正），其餘模型直接移除。
-  if (isNvidiaEndpoint) {
-    applyGlmReasoningConversion(forwardBody, upstreamModelId);
-  }
+  const candidateModelIds = isNvidiaEndpoint ? generateModelIdCandidates(modelId) : [modelId];
+  const REQUEST_TIMEOUT_MS = activeConfig.REQUEST_TIMEOUT_MS;
+  const requestHasImages = hasImageContent(sanitizedBody?.messages);
 
   const isNumericKey = typeof key.id === 'number';
   const preQueueStatus = isNumericKey ? apiKeys.getKeyStatus(key.id) : 'active';
@@ -132,142 +128,208 @@ async function sendSingleRequest({ context, model, key, keyIndex, availableKeys,
     return { success: false, clientGone: true, errorText: '用戶端已於等待期間中斷連線' };
   }
 
-  const abortController = new AbortController();
-  let abortReason = 'timeout';
-  const timeoutId = setTimeout(() => {
-    abortReason = 'timeout';
-    abortController.abort();
-  }, REQUEST_TIMEOUT_MS);
-
-  const abortOnClientDisconnect = () => {
-    if (!context.responseFinished() && !abortController.signal.aborted) {
-      abortReason = 'client_disconnected';
-      abortController.abort();
-    }
-  };
-  res.once('close', abortOnClientDisconnect);
-
   const targetUrl = resolveChatCompletionsUrl(activeConfig?.NVIDIA_API_URL || process.env.NVIDIA_API_URL);
 
-  try {
-    const response = await fetch(targetUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${key.key_value || 'local-key'}`
-      },
-      body: JSON.stringify(forwardBody),
-      signal: abortController.signal
-    });
-
-    clearTimeout(timeoutId);
-    if (typeof res.off === 'function') {
-      res.off('close', abortOnClientDisconnect);
-    } else if (typeof res.removeListener === 'function') {
-      res.removeListener('close', abortOnClientDisconnect);
+  for (let candIdx = 0; candIdx < candidateModelIds.length; candIdx += 1) {
+    const upstreamModelId = candidateModelIds[candIdx];
+    if (candIdx === 0 && upstreamModelId !== modelId) {
+      addLog('info', `請求 #${requestId}：模型 ID「${modelId}」依規則優先嘗試上游 ID「${upstreamModelId}」。`);
     }
 
-    if (response.ok) {
-      if (isNumericKey) apiKeys.recordSuccess(key.id);
-      const passthroughEligible = activeConfig.ENABLE_CONTENT_VALIDATION === false;
-      if (passthroughEligible && context.stream) {
-        addLog('info', `請求 #${requestId}：模型「${modelId}」使用 Key ID ${key.id} 收到上游 HTTP 200，校驗已關閉，改採即時透傳以降低延遲。`);
-        return { success: true, response, retryScope: 'none', passthrough: true, statusCode: response.status };
+    let stripImagesForCandidate = requestHasImages && getModelCapability(upstreamModelId)?.supportsVision === false;
+    if (stripImagesForCandidate) {
+      addLog('info', `請求 #${requestId}：模型「${upstreamModelId}」已知不支援圖片上傳功能，略過圖片並送出文字與提示。`);
+    }
+
+    while (true) {
+      const effectiveMessages = stripImagesForCandidate
+        ? repackageMessagesWithoutImages(sanitizedBody.messages, upstreamModelId)
+        : sanitizedBody.messages;
+
+      const forwardBody = {
+        ...sanitizedBody,
+        model: upstreamModelId,
+        messages: effectiveMessages,
+        temperature: sanitizedBody.temperature !== undefined ? sanitizedBody.temperature : 1
+      };
+
+      // NVIDIA NIM：不認識 OpenAI 標準 reasoning_effort。
+      // GLM 系列改採 chat_template_kwargs.enable_thinking（Bug 4 修正），其餘模型直接移除。
+      if (isNvidiaEndpoint) {
+        applyGlmReasoningConversion(forwardBody, upstreamModelId);
       }
-      addLog('info', `請求 #${requestId}：模型「${modelId}」使用 Key ID ${key.id} 收到上游 HTTP 200，開始校驗回傳內容。`);
-      return { success: true, response, retryScope: 'none', statusCode: response.status };
-    }
 
-    if (response.status === 429) {
-      const errText = await readTextSafely(response);
-      addLog('warning', `請求 #${requestId}：[API 端速率限制 (HTTP 429)] Key ID ${key.id} 達到呼叫頻率限制，該 Key 進入 30 秒冷卻，改用下一把 Key 繼續同一模型「${modelId}」。原因：${errText.substring(0, 160) || '429 Rate Limit Exceeded'}`);
-      if (isNumericKey) apiKeys.recordCooldown(key.id, 30, errText || '429 Rate Limit Exceeded');
-      stats.recordRequest(false, requestId);
-      return { success: false, retryScope: 'key', statusCode: 429, errorText: `[API 端速率限制] ${errText || '429 Rate Limit Exceeded'}` };
-    }
+      const abortController = new AbortController();
+      let abortReason = 'timeout';
+      const timeoutId = setTimeout(() => {
+        abortReason = 'timeout';
+        abortController.abort();
+      }, REQUEST_TIMEOUT_MS);
 
-    if (response.status === 401 || response.status === 403) {
-      const errText = await readTextSafely(response);
-      addLog('error', `請求 #${requestId}：[API 端金鑰錯誤 (HTTP ${response.status})] Key ID ${key.id} 授權失敗或金鑰已失效，已設為停用，改用下一把 Key 繼續同一模型「${modelId}」。原因：${errText.substring(0, 160)}`);
-      if (isNumericKey) apiKeys.updateStatus(key.id, 'inactive', `HTTP ${response.status}: Key revoked/invalid (${errText.substring(0, 80)})`);
-      stats.recordRequest(false, requestId);
-      return { success: false, retryScope: 'key', statusCode: response.status, errorText: `[API 端金鑰錯誤] HTTP ${response.status}: ${errText}` };
-    }
+      const abortOnClientDisconnect = () => {
+        if (!context.responseFinished() && !abortController.signal.aborted) {
+          abortReason = 'client_disconnected';
+          abortController.abort();
+        }
+      };
+      res.once('close', abortOnClientDisconnect);
 
-    if (response.status === 404) {
-      const errText = await readTextSafely(response);
-      addLog('warning', `請求 #${requestId}：[API 端模型/端點不存在 (HTTP 404)] 模型「${modelId}」在端點不存在或不支援，判定為模型層級失敗，立即切換下一個模型。錯誤：${errText.substring(0, 160)}`);
-      stats.recordRequest(false, requestId);
-      return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 404, errorText: `[API 端端點錯誤] HTTP 404: ${errText || 'Model not found'}` };
-    }
+      try {
+        const response = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${key.key_value || 'local-key'}`
+          },
+          body: JSON.stringify(forwardBody),
+          signal: abortController.signal
+        });
 
-    if (response.status === 410) {
-      const errText = await readTextSafely(response);
-      addLog('warning', `請求 #${requestId}：[API 端模型已下架 (HTTP 410)] 模型「${modelId}」已終止服務或已下架（Gone），判定為模型層級失敗，立即切換下一個模型。錯誤：${errText.substring(0, 160)}`);
-      stats.recordRequest(false, requestId);
-      return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 410, errorText: `[API 端模型已下架] HTTP 410: ${errText || 'Model has reached end of life'}` };
-    }
+        clearTimeout(timeoutId);
+        if (typeof res.off === 'function') {
+          res.off('close', abortOnClientDisconnect);
+        } else if (typeof res.removeListener === 'function') {
+          res.removeListener('close', abortOnClientDisconnect);
+        }
 
-    if (response.status >= 500) {
-      const errText = await readTextSafely(response);
-      addLog('warning', `請求 #${requestId}：[API 端伺服器錯誤 (HTTP ${response.status})] 模型「${modelId}」上游伺服器異常，屬 server 端問題，立即切換下一個模型。錯誤：${errText.substring(0, 160)}`);
-      stats.recordRequest(false, requestId);
-      return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: response.status, errorText: `[API 端伺服器錯誤] HTTP ${response.status}: ${errText || `Server Error ${response.status}`}` };
-    }
+        if (response.ok) {
+          if (isNvidiaEndpoint && rememberResolvedModelId(modelId, upstreamModelId) && upstreamModelId !== modelId) {
+            addLog('info', `請求 #${requestId}：模型「${modelId}」已驗證對應上游 ID「${upstreamModelId}」並寫入暫存。`);
+          }
+          if (requestHasImages && !stripImagesForCandidate) {
+            observeVisionResult(upstreamModelId, { hasImages: true, statusCode: response.status });
+          }
+          if (isNumericKey) apiKeys.recordSuccess(key.id);
+          const passthroughEligible = activeConfig.ENABLE_CONTENT_VALIDATION === false;
+          if (passthroughEligible && context.stream) {
+            addLog('info', `請求 #${requestId}：模型「${modelId}」使用 Key ID ${key.id} 收到上游 HTTP 200，校驗已關閉，改採即時透傳以降低延遲。`);
+            return { success: true, response, retryScope: 'none', passthrough: true, statusCode: response.status };
+          }
+          addLog('info', `請求 #${requestId}：模型「${modelId}」使用 Key ID ${key.id} 收到上游 HTTP 200，開始校驗回傳內容。`);
+          return { success: true, response, retryScope: 'none', statusCode: response.status };
+        }
 
-    if (response.status === 400) {
-      const errText = await readTextSafely(response);
-      if (isContextLimitError(errText)) {
-        addLog('warning', `請求 #${requestId}：[輸入端長度超限 (HTTP 400)] 模型「${modelId}」提示詞超出上下文長度限制（Context Length Exceeded），判定為上下文超出，切換下一個模型。錯誤：${errText.substring(0, 160)}`);
+        if (response.status === 429) {
+          const errText = await readTextSafely(response);
+          addLog('warning', `請求 #${requestId}：[API 端速率限制 (HTTP 429)] Key ID ${key.id} 達到呼叫頻率限制，該 Key 進入 30 秒冷卻，改用下一把 Key 繼續同一模型「${modelId}」。原因：${errText.substring(0, 160) || '429 Rate Limit Exceeded'}`);
+          if (isNumericKey) apiKeys.recordCooldown(key.id, 30, errText || '429 Rate Limit Exceeded');
+          stats.recordRequest(false, requestId);
+          return { success: false, retryScope: 'key', statusCode: 429, errorText: `[API 端速率限制] ${errText || '429 Rate Limit Exceeded'}` };
+        }
+
+        if (response.status === 401 || response.status === 403) {
+          const errText = await readTextSafely(response);
+          addLog('error', `請求 #${requestId}：[API 端金鑰錯誤 (HTTP ${response.status})] Key ID ${key.id} 授權失敗或金鑰已失效，已設為停用，改用下一把 Key 繼續同一模型「${modelId}」。原因：${errText.substring(0, 160)}`);
+          if (isNumericKey) apiKeys.updateStatus(key.id, 'inactive', `HTTP ${response.status}: Key revoked/invalid (${errText.substring(0, 80)})`);
+          stats.recordRequest(false, requestId);
+          return { success: false, retryScope: 'key', statusCode: response.status, errorText: `[API 端金鑰錯誤] HTTP ${response.status}: ${errText}` };
+        }
+
+        if (response.status === 404) {
+          const errText = await readTextSafely(response);
+          if (isNvidiaEndpoint && candIdx === 0) {
+            forgetResolvedModelId(modelId);
+          }
+          if (isNvidiaEndpoint && candIdx < candidateModelIds.length - 1) {
+            addLog('info', `請求 #${requestId}：候選模型 ID「${upstreamModelId}」回傳 HTTP 404，依規則重試下一個候選「${candidateModelIds[candIdx + 1]}」。`);
+            break;
+          }
+          addLog('warning', `請求 #${requestId}：[API 端模型/端點不存在 (HTTP 404)] 模型「${modelId}」在端點不存在或不支援，判定為模型層級失敗，立即切換下一個模型。錯誤：${errText.substring(0, 160)}`);
+          stats.recordRequest(false, requestId);
+          return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 404, errorText: `[API 端端點錯誤] HTTP 404: ${errText || 'Model not found'}` };
+        }
+
+        if (response.status === 410) {
+          const errText = await readTextSafely(response);
+          addLog('warning', `請求 #${requestId}：[API 端模型已下架 (HTTP 410)] 模型「${modelId}」已終止服務或已下架（Gone），判定為模型層級失敗，立即切換下一個模型。錯誤：${errText.substring(0, 160)}`);
+          stats.recordRequest(false, requestId);
+          return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 410, errorText: `[API 端模型已下架] HTTP 410: ${errText || 'Model has reached end of life'}` };
+        }
+
+        if (response.status >= 500) {
+          const errText = await readTextSafely(response);
+          addLog('warning', `請求 #${requestId}：[API 端伺服器錯誤 (HTTP ${response.status})] 模型「${modelId}」上游伺服器異常，屬 server 端問題，立即切換下一個模型。錯誤：${errText.substring(0, 160)}`);
+          stats.recordRequest(false, requestId);
+          return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: response.status, errorText: `[API 端伺服器錯誤] HTTP ${response.status}: ${errText || `Server Error ${response.status}`}` };
+        }
+
+        if (response.status === 400) {
+          const errText = await readTextSafely(response);
+          if (isNvidiaEndpoint) {
+            rememberResolvedModelId(modelId, upstreamModelId);
+          }
+          if (requestHasImages && !stripImagesForCandidate) {
+            observeVisionResult(upstreamModelId, { hasImages: true, statusCode: 400, errText });
+            if (isUnsupportedVisionError(errText)) {
+              addLog('warning', `請求 #${requestId}：模型「${upstreamModelId}」不支援圖片上傳功能（HTTP 400），自動略過圖片並保留文字重送。`);
+              stripImagesForCandidate = true;
+              continue;
+            }
+          }
+          if (isContextLimitError(errText)) {
+            addLog('warning', `請求 #${requestId}：[輸入端長度超限 (HTTP 400)] 模型「${modelId}」提示詞超出上下文長度限制（Context Length Exceeded），判定為上下文超出，切換下一個模型。錯誤：${errText.substring(0, 160)}`);
+            stats.recordRequest(false, requestId);
+            return { success: false, retryScope: 'model', shouldFallbackModel: true, isContextLimit: true, statusCode: 400, errorText: `[輸入端長度超限] ${errText}` };
+          }
+          if (isDegradedError(errText)) {
+            addLog('warning', `請求 #${requestId}：[API 端模型降級 (HTTP 400)] 模型「${modelId}」上游模型處於降級狀態，屬 server 端問題，立即切換下一個模型。錯誤：${errText.substring(0, 160)}`);
+            stats.recordRequest(false, requestId);
+            return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 400, errorText: `[API 端模型降級] ${errText}` };
+          }
+          if (isServerError(errText)) {
+            addLog('warning', `請求 #${requestId}：[API 端伺服器錯誤 (HTTP 400)] 模型「${modelId}」上游回傳伺服器錯誤，屬 server 端問題，立即切換下一個模型。錯誤：${errText.substring(0, 160)}`);
+            stats.recordRequest(false, requestId);
+            return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 400, errorText: `[API 端伺服器錯誤] ${errText}` };
+          }
+          addLog('warning', `請求 #${requestId}：[輸入端格式/參數錯誤 (HTTP 400)] 模型「${modelId}」請求參數不相容或格式錯誤（${errText.substring(0, 160)}），判定為模型層級失敗，發起切換下一個模型重試。`);
+          stats.recordRequest(false, requestId);
+          return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 400, errorText: `[輸入端格式/參數錯誤] ${errText}` };
+        }
+
+        const errText = await readTextSafely(response);
+        if (response.status === 422) {
+          if (isNvidiaEndpoint) rememberResolvedModelId(modelId, upstreamModelId);
+          if (requestHasImages && !stripImagesForCandidate) {
+            observeVisionResult(upstreamModelId, { hasImages: true, statusCode: 422, errText });
+            if (isUnsupportedVisionError(errText)) {
+              addLog('warning', `請求 #${requestId}：模型「${upstreamModelId}」不支援圖片上傳功能（HTTP 422），自動略過圖片並保留文字重送。`);
+              stripImagesForCandidate = true;
+              continue;
+            }
+          }
+        }
+        addLog('warning', `請求 #${requestId}：[API 端異常狀態 (HTTP ${response.status})] 模型「${modelId}」回傳非預期狀態碼（${errText.substring(0, 160)}），發起切換下一個模型重試。`);
+        apiKeys.recordFailure(key.id, `HTTP ${response.status}: ${errText.substring(0, 80)}`);
         stats.recordRequest(false, requestId);
-        return { success: false, retryScope: 'model', shouldFallbackModel: true, isContextLimit: true, statusCode: 400, errorText: `[輸入端長度超限] ${errText}` };
-      }
-      if (isDegradedError(errText)) {
-        addLog('warning', `請求 #${requestId}：[API 端模型降級 (HTTP 400)] 模型「${modelId}」上游模型處於降級狀態，屬 server 端問題，立即切換下一個模型。錯誤：${errText.substring(0, 160)}`);
+        return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: response.status, errorText: `[API 端異常] HTTP ${response.status}: ${errText}` };
+
+      } catch (err) {
+        clearTimeout(timeoutId);
+        if (typeof res.off === 'function') {
+          res.off('close', abortOnClientDisconnect);
+        } else if (typeof res.removeListener === 'function') {
+          res.removeListener('close', abortOnClientDisconnect);
+        }
+
+        if (err.name === 'AbortError') {
+          if (abortReason === 'client_disconnected' || isClientGone()) {
+            addLog('warning', `請求 #${requestId}：[用戶端中斷] 客戶端已中斷連線，取消模型「${modelId}」的 NVIDIA 請求。`);
+            stats.recordRequest(false, requestId);
+            return { success: false, clientGone: true, retryScope: 'client', errorText: '[用戶端中斷] 客戶端已中斷連線' };
+          }
+          const msg = `[API 端連線逾時] 請求逾時 ${REQUEST_TIMEOUT_MS / 1000} 秒（上游端點未在時限內建立回應）`;
+          addLog('warning', `請求 #${requestId}：模型「${modelId}」使用 Key ID ${key.id} 發生連線逾時，已等待完整逾時時間，判定為模型層級失敗，立即切換下一個模型。`);
+          apiKeys.recordFailure(key.id, msg);
+          stats.recordRequest(false, requestId);
+          return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 0, errorText: msg };
+        }
+
+        addLog('warning', `請求 #${requestId}：模型「${modelId}」使用 Key ID ${key.id} [API 端連線異常] 發生網路或連線錯誤，屬 server 端問題，立即切換下一個模型。錯誤：${err.message}`);
+        apiKeys.recordFailure(key.id, `Network Error: ${err.message}`);
         stats.recordRequest(false, requestId);
-        return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 400, errorText: `[API 端模型降級] ${errText}` };
+        return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 0, errorText: `[API 端連線異常] ${err.message}` };
       }
-      if (isServerError(errText)) {
-        addLog('warning', `請求 #${requestId}：[API 端伺服器錯誤 (HTTP 400)] 模型「${modelId}」上游回傳伺服器錯誤，屬 server 端問題，立即切換下一個模型。錯誤：${errText.substring(0, 160)}`);
-        stats.recordRequest(false, requestId);
-        return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 400, errorText: `[API 端伺服器錯誤] ${errText}` };
-      }
-      addLog('warning', `請求 #${requestId}：[輸入端格式/參數錯誤 (HTTP 400)] 模型「${modelId}」請求參數不相容或格式錯誤（${errText.substring(0, 160)}），判定為模型層級失敗，發起切換下一個模型重試。`);
-      stats.recordRequest(false, requestId);
-      return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 400, errorText: `[輸入端格式/參數錯誤] ${errText}` };
     }
-
-    const errText = await readTextSafely(response);
-    addLog('warning', `請求 #${requestId}：[API 端異常狀態 (HTTP ${response.status})] 模型「${modelId}」回傳非預期狀態碼（${errText.substring(0, 160)}），發起切換下一個模型重試。`);
-    apiKeys.recordFailure(key.id, `HTTP ${response.status}: ${errText.substring(0, 80)}`);
-    stats.recordRequest(false, requestId);
-    return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: response.status, errorText: `[API 端異常] HTTP ${response.status}: ${errText}` };
-
-  } catch (err) {
-    clearTimeout(timeoutId);
-    if (typeof res.off === 'function') {
-      res.off('close', abortOnClientDisconnect);
-    } else if (typeof res.removeListener === 'function') {
-      res.removeListener('close', abortOnClientDisconnect);
-    }
-
-    if (err.name === 'AbortError') {
-      if (abortReason === 'client_disconnected' || isClientGone()) {
-        addLog('warning', `請求 #${requestId}：[用戶端中斷] 客戶端已中斷連線，取消模型「${modelId}」的 NVIDIA 請求。`);
-        stats.recordRequest(false, requestId);
-        return { success: false, clientGone: true, retryScope: 'client', errorText: '[用戶端中斷] 客戶端已中斷連線' };
-      }
-      const msg = `[API 端連線逾時] 請求逾時 ${REQUEST_TIMEOUT_MS / 1000} 秒（上游端點未在時限內建立回應）`;
-      addLog('warning', `請求 #${requestId}：模型「${modelId}」使用 Key ID ${key.id} 發生連線逾時，已等待完整逾時時間，判定為模型層級失敗，立即切換下一個模型。`);
-      apiKeys.recordFailure(key.id, msg);
-      stats.recordRequest(false, requestId);
-      return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 0, errorText: msg };
-    }
-
-    addLog('warning', `請求 #${requestId}：模型「${modelId}」使用 Key ID ${key.id} [API 端連線異常] 發生網路或連線錯誤，屬 server 端問題，立即切換下一個模型。錯誤：${err.message}`);
-    apiKeys.recordFailure(key.id, `Network Error: ${err.message}`);
-    stats.recordRequest(false, requestId);
-    return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 0, errorText: `[API 端連線異常] ${err.message}` };
   }
 }
 
