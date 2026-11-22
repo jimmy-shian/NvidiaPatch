@@ -3,6 +3,7 @@ const { getTaiwanISOString } = require('../../utils/date');
 const { fetchNvidiaIntegrateModelsCatalog } = require('../crawler/nvidiaIntegrateCrawler');
 const { fetchNvidiaBuildFreeEndpointCatalog } = require('../crawler/nvidiaBuildCrawler');
 const { fetchNvidiaFeaturedModelsCatalog } = require('../crawler/nvidiaFeaturedCrawler');
+const { resolveUpstreamModelId } = require('../../gateway/utils/modelResolver');
 
 function normalizeModelGroupId(groupId) {
   const parsed = Number.parseInt(groupId, 10);
@@ -405,13 +406,18 @@ const modelsConfig = {
         const syncedModels = [];
         const seen = new Set();
         catalog.models.forEach((m) => {
-          const modelId = typeof m.id === 'string' ? m.id.trim() : '';
+          const rawModelId = typeof m.id === 'string' ? m.id.trim() : '';
+          if (!rawModelId) return;
+          const modelId = isCustomUrl ? rawModelId : resolveUpstreamModelId(rawModelId);
           if (!modelId || seen.has(modelId)) return;
           seen.add(modelId);
 
-          const modelName = typeof m.name === 'string' && m.name.trim()
+          const rawModelName = typeof m.name === 'string' && m.name.trim()
             ? m.name.trim()
             : modelId.split('/').pop();
+          const modelName = (!isCustomUrl && modelId !== rawModelId && rawModelName === rawModelId.split('/').pop())
+            ? modelId.split('/').pop()
+            : rawModelName;
           const created = Number.isFinite(Number(m.created)) ? Number(m.created) : 0;
 
           insert.run(modelId, modelName, created);
