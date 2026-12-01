@@ -52,7 +52,10 @@ export default function ChatView({
   attachedImages = [],
   onAddImages,
   onRemoveImage,
-  onClearImages
+  onClearImages,
+  visionCapability = 'unknown',
+  isProbingVision = false,
+  onProbeVision = null
 }) {
   const { t } = useTranslation();
   const messagesEndRef = useRef(null);
@@ -607,6 +610,9 @@ export default function ChatView({
         onAddImages={onAddImages}
         onRemoveImage={onRemoveImage}
         onClearImages={onClearImages}
+        visionCapability={visionCapability}
+        isProbingVision={isProbingVision}
+        onProbeVision={onProbeVision}
         disabled={!currentModelId}
       />
     </div>

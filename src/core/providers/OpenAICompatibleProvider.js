@@ -12,8 +12,20 @@ import { ProviderAdapter } from './ProviderAdapter';
 import { HttpClient } from '../network/httpClient';
 import { NativeStreamClient } from '../network/nativeStreamClient';
 import { sanitizeLog } from '../security/secureStorage';
-import { resolveUpstreamModelId } from './modelResolver';
-import { hasImagesInMessages, isImageRejectionError, repackageMessagesWithoutImages } from './visionCapabilities';
+import {
+  generateModelIdCandidates,
+  rememberResolvedModelId,
+  forgetResolvedModelId,
+  isNvidiaEndpointUrl
+} from './modelResolver';
+import {
+  hasImagesInMessages,
+  isImageRejectionError,
+  repackageMessagesWithoutImages,
+  getModelVisionCapability,
+  observeModelVisionResult,
+  probeProviderModelVision
+} from './visionCapabilities';
 import { sanitizeMessagesForApi, hasToolProtocolMessages, convertToolHistoryToObservationMessages } from '../network/messageSanitizer';
 
 export const TOKEN_FALLBACK_TIERS = [32768, 16384, 8192, 4096];
@@ -215,13 +227,21 @@ export class OpenAICompatibleProvider extends ProviderAdapter {
     this.toolCapabilities.set(modelId, capability);
   }
 
-  async *chatStream({ model, messages, temperature = 0.7, max_tokens = 32768, signal, tools = null }) {
-    const targetModel = resolveUpstreamModelId(model);
-    let activeTools = (tools && tools.length > 0 && this.supportsToolCalling(targetModel)) ? tools : null;
+  async probeVision(modelId, options = {}) {
+    return probeProviderModelVision(this, modelId, options);
+  }
 
-    const buildPayload = (includeTools, includeUsage, maxTokensLimit = max_tokens) => ({
-      model: targetModel,
-      messages: sanitizeMessagesForApi(messages),
+  async *chatStream({ model, messages, temperature = 0.7, max_tokens = 32768, signal, tools = null }) {
+    const isNvidia = isNvidiaEndpointUrl(this.baseUrl);
+    const candidateModels = isNvidia ? generateModelIdCandidates(model) : [model];
+    let candIdx = 0;
+    let targetModel = candidateModels[0] || model;
+    let activeTools = (tools && tools.length > 0 && this.supportsToolCalling(targetModel)) ? tools : null;
+    const requestHasImages = hasImagesInMessages(messages);
+
+    const buildPayload = (includeTools, includeUsage, maxTokensLimit = max_tokens, modelOverride = targetModel, targetMessages = messages) => ({
+      model: modelOverride,
+      messages: sanitizeMessagesForApi(targetMessages),
       temperature,
       max_tokens: maxTokensLimit,
       stream: true,
@@ -303,13 +323,22 @@ export class OpenAICompatibleProvider extends ProviderAdapter {
     let currentMaxTokens = max_tokens;
 
     while (true) {
+      const stripImagesUpfront = requestHasImages && getModelVisionCapability(targetModel) === 'unsupported';
+      const activeMessages = stripImagesUpfront
+        ? repackageMessagesWithoutImages(messages, targetModel)
+        : messages;
+
       try {
-        const payload = buildPayload(Boolean(activeTools), true, currentMaxTokens);
+        const payload = buildPayload(Boolean(activeTools), true, currentMaxTokens, targetModel, activeMessages);
         for await (const chunk of executeStream(payload)) {
           if (chunk.content || chunk.delta) {
             contentChunksCount++;
           }
           yield chunk;
+        }
+        if (isNvidia) rememberResolvedModelId(model, targetModel);
+        if (requestHasImages && !stripImagesUpfront) {
+          observeModelVisionResult(targetModel, { hasImages: true, succeeded: true });
         }
         return;
       } catch (err) {
@@ -320,6 +349,17 @@ export class OpenAICompatibleProvider extends ProviderAdapter {
 
         const errMsg = (err.message || '').toLowerCase();
         const status = err.status || Number((err.message || '').match(/\bHTTP\s+(\d{3})\b/i)?.[1]) || 0;
+
+        if (isNvidia && status === 404 && contentChunksCount === 0) {
+          if (candIdx === 0) forgetResolvedModelId(model);
+          if (candIdx < candidateModels.length - 1) {
+            candIdx += 1;
+            targetModel = candidateModels[candIdx];
+            activeTools = (tools && tools.length > 0 && this.supportsToolCalling(targetModel)) ? tools : null;
+            continue;
+          }
+        }
+
         const isTransient = errMsg.includes('abort') || errMsg.includes('reset') || errMsg.includes('closed') || errMsg.includes('broken pipe') || errMsg.includes('eof') || errMsg.includes('timeout') || errMsg.includes('network') || errMsg.includes('連線');
         const isTemporary = status === 429 || status === 500 || status === 502 || status === 503 || status === 504 || (isTransient && contentChunksCount === 0);
 
@@ -334,6 +374,10 @@ export class OpenAICompatibleProvider extends ProviderAdapter {
           continue;
         }
 
+        if (isNvidia && (status === 400 || status === 422)) {
+          rememberResolvedModelId(model, targetModel);
+        }
+
         const nextTokenTier = (contentChunksCount === 0 && isMaxTokensRejection(status, errMsg))
           ? getNextTokenTier(currentMaxTokens)
           : null;
@@ -342,14 +386,12 @@ export class OpenAICompatibleProvider extends ProviderAdapter {
           continue;
         }
 
-        // 1. Reactive Image Rejection Fallback (收到錯誤，自己重發包裝)
-      if (hasImagesInMessages(messages) && isImageRejectionError(err)) {
+        // 1. Reactive Image Rejection Fallback (收到錯誤，自己重發包裝) & 被動記錄不支援圖片
+      if (requestHasImages && isImageRejectionError(err)) {
+        observeModelVisionResult(targetModel, { hasImages: true, succeeded: false, err });
         console.warn(`[OpenAICompatibleProvider] 模型「${targetModel}」拒絕圖片輸入或報錯，自動重發純文字包裝訊息...`);
         const repackagedMessages = repackageMessagesWithoutImages(messages, targetModel);
-        const imageFallbackPayload = {
-          ...buildPayload(Boolean(activeTools), false, currentMaxTokens),
-          messages: repackagedMessages
-        };
+        const imageFallbackPayload = buildPayload(Boolean(activeTools), false, currentMaxTokens, targetModel, repackagedMessages);
 
         try {
           for await (const chunk of executeStream(imageFallbackPayload)) {

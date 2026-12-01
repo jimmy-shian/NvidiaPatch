@@ -5,6 +5,7 @@
  */
 import { HttpClient } from '../network/httpClient';
 import { sanitizeLog } from '../security/secureStorage';
+import { resolveUpstreamModelId } from './modelResolver';
 
 export const NVIDIA_BUILD_FREE_ENDPOINT_URL = 'https://build.nvidia.com/models?filters=nimType%3Anim_type_preview&pageSize=100';
 export const NVIDIA_INTEGRATE_MODELS_URL = 'https://integrate.api.nvidia.com/v1/models';
@@ -47,8 +48,10 @@ export function extractBuildFreeEndpointModelsFromHtml(html) {
   const normalizedHtml = decodeHtmlEntities(html);
   const models = new Map();
 
-  const addModel = (modelId) => {
-    if (!modelId || typeof modelId !== 'string' || models.has(modelId)) return;
+  const addModel = (rawModelId) => {
+    if (!rawModelId || typeof rawModelId !== 'string') return;
+    const modelId = resolveUpstreamModelId(rawModelId);
+    if (!modelId || models.has(modelId)) return;
     const parts = modelId.split('/');
     if (parts.length !== 2) return;
     const [provider, slug] = parts;

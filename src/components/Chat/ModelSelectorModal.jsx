@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { X, RefreshCw, Check, Cpu, AlertCircle, CheckCircle2, Star, Layers } from 'lucide-react';
+import { X, RefreshCw, Check, Cpu, AlertCircle, CheckCircle2, Star, Layers, Eye, EyeOff, ScanSearch } from 'lucide-react';
+import { getModelVisionCapability } from '../../core/providers/visionCapabilities';
 
 export function groupModelsByFamily(models = [], t = null) {
   const tr = (key, fallback) => (typeof t === 'function' ? t(key, fallback) : fallback);
@@ -55,7 +56,10 @@ export default function ModelSelectorModal({
   availableModels = [],
   onSelectModel,
   onSyncModels,
-  isSyncing
+  isSyncing,
+  visionVersion = 0,
+  isProbingVision = false,
+  onProbeVision = null
 }) {
   const { t } = useTranslation();
   const [customInput, setCustomInput] = useState('');
@@ -182,16 +186,55 @@ export default function ModelSelectorModal({
                 <Star size={12} className="fill-emerald-400" />
                 <span>{t('chat.modelSelector.activeModel', '目前使用中')}</span>
               </div>
-              <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/50 text-emerald-300 shadow-sm flex items-center justify-between">
+              <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/50 text-emerald-300 shadow-sm flex items-center justify-between gap-2">
                 <div className="flex flex-col min-w-0 pr-2">
                   <span className="font-bold text-white text-xs truncate">
                     {activeModelObj.name || activeModelObj.id}
                   </span>
                   <span className="text-[10px] text-emerald-400/80 font-mono truncate">{currentModelId}</span>
                 </div>
-                <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold shrink-0">
-                  <Check size={12} />
-                  <span>{t('chat.modelSelector.inUse', '使用中')}</span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onProbeVision && (() => {
+                    const cap = visionVersion >= 0 ? getModelVisionCapability(currentModelId) : 'unknown';
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => onProbeVision(currentModelId, { force: cap !== 'unknown' })}
+                        disabled={isProbingVision}
+                        className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors disabled:opacity-50 ${
+                          cap === 'supported'
+                            ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200'
+                            : cap === 'unsupported'
+                              ? 'bg-amber-500/20 border-amber-500/40 text-amber-200'
+                              : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-white'
+                        }`}
+                        title={t('chat.visionProbeHint', '發送輕量探測確認模型是否支援圖片')}
+                      >
+                        {isProbingVision ? (
+                          <RefreshCw size={10} className="animate-spin" />
+                        ) : cap === 'supported' ? (
+                          <Eye size={10} />
+                        ) : cap === 'unsupported' ? (
+                          <EyeOff size={10} />
+                        ) : (
+                          <ScanSearch size={10} />
+                        )}
+                        <span>
+                          {isProbingVision
+                            ? t('chat.visionProbing', '偵測中…')
+                            : cap === 'supported'
+                              ? t('chat.visionSupported', '支援圖片')
+                              : cap === 'unsupported'
+                                ? t('chat.visionUnsupported', '不支援圖片')
+                                : t('chat.visionProbeAction', '偵測圖片')}
+                        </span>
+                      </button>
+                    );
+                  })()}
+                  <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold shrink-0">
+                    <Check size={12} />
+                    <span>{t('chat.modelSelector.inUse', '使用中')}</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -219,6 +262,7 @@ export default function ModelSelectorModal({
                 <div className="grid grid-cols-1 gap-1.5">
                   {group.models.map(m => {
                     const isSelected = m.id === currentModelId;
+                    const cap = visionVersion >= 0 ? getModelVisionCapability(m.id) : 'unknown';
                     return (
                       <button
                         key={m.id}
@@ -237,7 +281,25 @@ export default function ModelSelectorModal({
                           <span className="font-semibold text-slate-100 truncate">{m.name || m.id}</span>
                           <span className="text-[10px] text-slate-400 font-mono truncate">{m.id}</span>
                         </div>
-                        {isSelected && <Check size={15} className="text-emerald-400 shrink-0 ml-2" />}
+                        <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                          {cap === 'supported' && (
+                            <span
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px]"
+                              title={t('chat.visionSupported', '支援圖片')}
+                            >
+                              <Eye size={10} />
+                            </span>
+                          )}
+                          {cap === 'unsupported' && (
+                            <span
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px]"
+                              title={t('chat.visionUnsupported', '不支援圖片')}
+                            >
+                              <EyeOff size={10} />
+                            </span>
+                          )}
+                          {isSelected && <Check size={15} className="text-emerald-400 shrink-0" />}
+                        </div>
                       </button>
                     );
                   })}

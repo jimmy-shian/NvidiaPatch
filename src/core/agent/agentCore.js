@@ -13,7 +13,11 @@ import { StreamReasoningParser } from './reasoningParser';
 import { SYSTEM_TOOLS, executeTool } from '../tools';
 import { MCPManager } from '../mcp/MCPManager';
 import { parseInBandToolCalls } from './inBandToolParser';
-import { hasImagesInMessages, repackageMessagesWithoutImages } from '../providers/visionCapabilities';
+import {
+  hasImagesInMessages,
+  repackageMessagesWithoutImages,
+  setModelVisionCapability
+} from '../providers/visionCapabilities';
 
 export const AGENT_SAFETY_LIMITS = {
   MAX_TOOL_ROUNDS: 8,
@@ -275,7 +279,8 @@ export class AgentCore {
           // If model returned empty content on round 1 with image input, automatically repackage without images and retry
           const trimmed = finalContent.trim();
           if (!trimmed && round === 1 && allExecutedToolMessages.length === 0 && hasImagesInMessages(currentMessages)) {
-            console.warn(`[AgentCore] 模型「${model}」接收圖片後未產生任何回覆，自動重發純文字包裝請求...`);
+            console.warn(`[AgentCore] 模型「${model}」接收圖片後未產生任何回覆，自動略過圖片並以純文字重送...`);
+            setModelVisionCapability(model, false, { source: 'observed', detail: 'Empty response with image input' });
             currentMessages = repackageMessagesWithoutImages(currentMessages, model);
             continue;
           }
@@ -329,8 +334,8 @@ export class AgentCore {
                 } catch (_) {}
               }
             } else if (hasImagesInMessages(currentMessages)) {
-              // If still empty after image retry, show clear failure prompt
-              finalContent = `⚠️ 當前模型「${(model || '').split('/').pop()}」不支援圖片解析，且未產生回覆。建議切換至視覺辨識模型（如 Llama 3.2 Vision、GPT-4o、Gemini 等）後再試。`;
+              // If still empty after image retry, show direct unsupported notice without outdated model names
+              finalContent = `⚠️ 提示：此模型（${(model || '').split('/').pop()}）不支援圖片上傳功能，無法看到圖片內容，且本次未產生文字回覆。`;
               onContent?.(finalContent, { runId });
             }
           }

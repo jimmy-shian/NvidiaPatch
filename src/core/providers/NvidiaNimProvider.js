@@ -8,7 +8,18 @@ import { HttpClient } from '../network/httpClient';
 import { NativeStreamClient } from '../network/nativeStreamClient';
 import { sanitizeLog } from '../security/secureStorage';
 import { fetchNvidiaCatalog, sortNvidiaModels } from './nvidiaModelCatalog';
-import { resolveUpstreamModelId } from './modelResolver';
+import {
+  generateModelIdCandidates,
+  rememberResolvedModelId,
+  forgetResolvedModelId
+} from './modelResolver';
+import {
+  hasImagesInMessages,
+  isImageRejectionError,
+  repackageMessagesWithoutImages,
+  getModelVisionCapability,
+  observeModelVisionResult
+} from './visionCapabilities';
 import { sanitizeMessagesForApi, hasToolProtocolMessages, convertToolHistoryToObservationMessages } from '../network/messageSanitizer';
 
 export const DEFAULT_NVIDIA_ENDPOINT = 'https://integrate.api.nvidia.com/v1';
@@ -116,11 +127,15 @@ export class NvidiaNimProvider extends OpenAICompatibleProvider {
       return;
     }
 
-    const targetModel = resolveUpstreamModelId(model || DEFAULT_NVIDIA_MODEL);
+    const rawModel = model || DEFAULT_NVIDIA_MODEL;
+    const candidateModels = generateModelIdCandidates(rawModel);
+    let candIdx = 0;
+    let targetModel = candidateModels[0] || rawModel;
     let activeTools = (tools && tools.length > 0 && this.supportsToolCalling(targetModel)) ? tools : null;
+    const requestHasImages = hasImagesInMessages(messages);
 
-    const buildPayload = (includeTools, includeUsage, targetMessages = messages, maxTokensLimit = max_tokens) => ({
-      model: targetModel,
+    const buildPayload = (includeTools, includeUsage, targetMessages = messages, maxTokensLimit = max_tokens, modelOverride = targetModel) => ({
+      model: modelOverride,
       messages: sanitizeMessagesForApi(targetMessages),
       temperature,
       max_tokens: maxTokensLimit,
@@ -202,13 +217,22 @@ export class NvidiaNimProvider extends OpenAICompatibleProvider {
     let currentMaxTokens = max_tokens;
 
     while (true) {
+      const stripImagesUpfront = requestHasImages && getModelVisionCapability(targetModel) === 'unsupported';
+      const activeMessages = stripImagesUpfront
+        ? repackageMessagesWithoutImages(messages, targetModel)
+        : messages;
+
       try {
-        const payload = buildPayload(Boolean(activeTools), true, messages, currentMaxTokens);
+        const payload = buildPayload(Boolean(activeTools), true, activeMessages, currentMaxTokens, targetModel);
         for await (const chunk of executeStream(payload)) {
           if (chunk.content || chunk.delta) {
             contentChunksCount++;
           }
           yield chunk;
+        }
+        rememberResolvedModelId(rawModel, targetModel);
+        if (requestHasImages && !stripImagesUpfront) {
+          observeModelVisionResult(targetModel, { hasImages: true, succeeded: true });
         }
         return;
       } catch (err) {
@@ -219,6 +243,20 @@ export class NvidiaNimProvider extends OpenAICompatibleProvider {
 
         const errMsg = (err.message || '').toLowerCase();
         const status = err.status || Number((err.message || '').match(/\bHTTP\s+(\d{3})\b/i)?.[1]) || 0;
+
+        // 0. Model ID 規則式 404 候選重試（命中成功才寫入暫存）
+        if (status === 404 && contentChunksCount === 0) {
+          if (candIdx === 0) {
+            forgetResolvedModelId(rawModel);
+          }
+          if (candIdx < candidateModels.length - 1) {
+            candIdx += 1;
+            targetModel = candidateModels[candIdx];
+            activeTools = (tools && tools.length > 0 && this.supportsToolCalling(targetModel)) ? tools : null;
+            continue;
+          }
+        }
+
         const isTransient = errMsg.includes('abort') || errMsg.includes('reset') || errMsg.includes('closed') || errMsg.includes('broken pipe') || errMsg.includes('eof') || errMsg.includes('timeout') || errMsg.includes('network') || errMsg.includes('連線');
         const isTemporary = status === 429 || status === 500 || status === 502 || status === 503 || status === 504 || (isTransient && contentChunksCount === 0);
         if (isTemporary && retryCount < MAX_RETRIES) {
@@ -232,12 +270,33 @@ export class NvidiaNimProvider extends OpenAICompatibleProvider {
           continue;
         }
 
+        if (status === 400 || status === 422) {
+          rememberResolvedModelId(rawModel, targetModel);
+        }
+
         const nextTokenTier = (contentChunksCount === 0 && isMaxTokensRejection(status, errMsg))
           ? getNextTokenTier(currentMaxTokens)
           : null;
         if (nextTokenTier !== null) {
           currentMaxTokens = nextTokenTier;
           continue;
+        }
+
+        // 1. Reactive Image Rejection Fallback & Passive Vision Detection
+        if (contentChunksCount === 0 && requestHasImages && isImageRejectionError(err)) {
+          observeModelVisionResult(targetModel, { hasImages: true, succeeded: false, err });
+          console.warn(`[NvidiaNimProvider] 模型「${targetModel}」拒絕圖片輸入或報錯，自動重發純文字包裝訊息...`);
+          const repackagedMessages = repackageMessagesWithoutImages(messages, targetModel);
+          const imageFallbackPayload = buildPayload(Boolean(activeTools), false, repackagedMessages, currentMaxTokens, targetModel);
+
+          try {
+            for await (const chunk of executeStream(imageFallbackPayload)) {
+              yield chunk;
+            }
+            return;
+          } catch (imageRetryErr) {
+            console.warn('[NvidiaNimProvider] 圖片重發失敗，繼續常規重試:', imageRetryErr);
+          }
         }
 
         // Capability Fallback check for tools, role: 'tool' rejections (Round 2+), or stream_options
@@ -255,10 +314,13 @@ export class NvidiaNimProvider extends OpenAICompatibleProvider {
           }
 
           try {
-            const fallbackMessages = (isToolError && hasToolHistory)
-              ? convertToolHistoryToObservationMessages(messages)
+            let fallbackMessages = requestHasImages
+              ? repackageMessagesWithoutImages(messages, targetModel)
               : messages;
-            const fallbackPayload = buildPayload(false, false, fallbackMessages, currentMaxTokens);
+            if (isToolError && hasToolHistory) {
+              fallbackMessages = convertToolHistoryToObservationMessages(fallbackMessages);
+            }
+            const fallbackPayload = buildPayload(false, false, fallbackMessages, currentMaxTokens, targetModel);
             for await (const chunk of executeStream(fallbackPayload)) {
               yield chunk;
             }

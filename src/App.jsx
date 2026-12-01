@@ -13,7 +13,8 @@ import MCPApprovalModal from './components/Chat/MCPApprovalModal';
 import MRTRInputModal from './components/Chat/MRTRInputModal';
 import MeihuaHelpModal from './components/Chat/MeihuaHelpModal';
 import { LocalDB } from './core/storage/localDatabase';
-import { PROVIDER_TYPES } from './core/providers';
+import { PROVIDER_TYPES, createProvider } from './core/providers';
+import { getModelVisionCapability, subscribeVisionCapabilities } from './core/providers/visionCapabilities';
 import { NotificationService } from './core/notifications/notificationService';
 import { checkPendingSharedText } from './core/utils/shareTarget';
 import { useScheduledTasks } from './hooks/useScheduledTasks';
@@ -29,6 +30,12 @@ export default function App() {
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isMeihuaHelpModalOpen, setIsMeihuaHelpModalOpen] = useState(false);
   const [selectedSkillIds, setSelectedSkillIds] = useState([]);
+  const [visionVersion, setVisionVersion] = useState(0);
+  const [isProbingVision, setIsProbingVision] = useState(false);
+
+  useEffect(() => {
+    return subscribeVisionCapabilities(() => setVisionVersion(v => v + 1));
+  }, []);
 
   const settings = useMobileSettings();
 
@@ -221,6 +228,24 @@ export default function App() {
 
   const currentProviderObj = PROVIDER_TYPES.find(p => p.id === settings.currentProviderId);
   const currentProviderName = currentProviderObj ? currentProviderObj.name : 'NVIDIA NIM';
+  const currentVisionCapability = (visionVersion >= 0 && settings.currentModelId)
+    ? getModelVisionCapability(settings.currentModelId)
+    : 'unknown';
+
+  const handleProbeVision = useCallback(async (modelId = null, { force = false } = {}) => {
+    const targetModel = modelId || settings.currentModelId;
+    if (!targetModel || isProbingVision) return null;
+    const activeConfig = settings.providerConfigs?.[settings.currentProviderId] || {};
+    const provider = createProvider(settings.currentProviderId, activeConfig);
+    if (!provider || typeof provider.probeVision !== 'function') return null;
+
+    setIsProbingVision(true);
+    try {
+      return await provider.probeVision(targetModel, { force });
+    } finally {
+      setIsProbingVision(false);
+    }
+  }, [settings.currentModelId, settings.currentProviderId, settings.providerConfigs, isProbingVision]);
 
   const currentConv = chat.conversations.find(c => c.id === chat.currentConversationId);
 
@@ -281,6 +306,9 @@ export default function App() {
         onAddImages={chat.addImages}
         onRemoveImage={chat.removeImage}
         onClearImages={chat.clearImages}
+        visionCapability={currentVisionCapability}
+        isProbingVision={isProbingVision}
+        onProbeVision={handleProbeVision}
       />
 
       {/* History Slide-out Drawer */}
@@ -318,6 +346,9 @@ export default function App() {
         onSelectModel={settings.selectModel}
         onSyncModels={() => settings.syncModels(settings.currentProviderId)}
         isSyncing={settings.isSyncing}
+        visionVersion={visionVersion}
+        isProbingVision={isProbingVision}
+        onProbeVision={handleProbeVision}
       />
 
       {/* Full Settings Modal */}
