@@ -1,8 +1,8 @@
-import baguaData from '../knowledge/bagua.json';
-import hexagramsData from '../knowledge/hexagrams.json';
-import linesData from '../knowledge/lines.json';
-import correspondencesData from '../knowledge/correspondences.json';
-import interpretationRules from '../knowledge/interpretation_rules.json';
+import baguaData from '../knowledge/bagua.json' with { type: 'json' };
+import hexagramsData from '../knowledge/hexagrams.json' with { type: 'json' };
+import linesData from '../knowledge/lines.json' with { type: 'json' };
+import correspondencesData from '../knowledge/correspondences.json' with { type: 'json' };
+import interpretationRules from '../knowledge/interpretation_rules.json' with { type: 'json' };
 
 export function resolveKnowledge(calculatorResult) {
   const { primary, mutual, changed, tiYong, question } = calculatorResult;

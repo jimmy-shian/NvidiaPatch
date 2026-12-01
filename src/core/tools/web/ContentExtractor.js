@@ -3,6 +3,9 @@
  * Strips boilerplate (scripts, navigation, headers, footers, ads, cookie notices)
  * and extracts clean, readable main article text.
  */
+import { decodeHtmlEntities } from '../search/searchHtmlParsers';
+
+export { decodeHtmlEntities };
 
 // Noise tags to strip completely along with their children
 const NOISE_TAG_REGEX = /<(script|style|noscript|svg|canvas|iframe|form|nav|footer|header|aside|video|audio|button|select|textarea)\b[^<]*(?:(?!<\/\1>)<[^<]*)*<\/\1>/gi;
@@ -36,22 +39,6 @@ function extractDescription(html) {
   return '';
 }
 
-/**
- * Decode basic HTML entities
- */
-export function decodeHtmlEntities(text) {
-  if (!text) return '';
-  return text
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCharCode(parseInt(code, 16)));
-}
 
 /**
  * Extract main readable text from HTML document

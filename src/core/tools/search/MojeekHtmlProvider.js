@@ -4,7 +4,7 @@
  */
 import { SearchProvider } from './SearchProvider';
 import { HttpClient } from '../../network/httpClient';
-import { decodeHtmlEntities } from '../web/ContentExtractor';
+import { parseMojeekHtml } from './searchHtmlParsers';
 
 export class MojeekHtmlProvider extends SearchProvider {
   constructor() {
@@ -15,44 +15,7 @@ export class MojeekHtmlProvider extends SearchProvider {
    * Parse Mojeek HTML SERP
    */
   parseHtml(html) {
-    if (!html || typeof html !== 'string') return [];
-
-    const results = [];
-    const seenUrls = new Set();
-
-    // Match list items in Mojeek results: <ul class="results-standard"> ... <li ...>
-    const liRegex = /<li\b[^>]*>([\s\S]*?)<\/li>/gi;
-    let liMatch;
-
-    while ((liMatch = liRegex.exec(html)) !== null && results.length < 10) {
-      const liHtml = liMatch[1];
-
-      // Match title and link: <a class="title" href="...">Title</a> or <a class="ob" href="...">
-      const linkMatch = liHtml.match(/<a\b[^>]*class=["'][^"']*(?:title|ob)[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i) ||
-                        liHtml.match(/<a\b[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/i);
-
-      if (!linkMatch) continue;
-
-      const rawHref = linkMatch[1];
-      const rawTitle = linkMatch[2].replace(/<[^>]+>/g, '').trim();
-
-      if (!rawHref.startsWith('http://') && !rawHref.startsWith('https://')) continue;
-      if (seenUrls.has(rawHref)) continue;
-      seenUrls.add(rawHref);
-
-      // Match snippet: <p class="snippet">...</p>
-      const snippetMatch = liHtml.match(/<p\b[^>]*class=["'][^"']*snippet[^"']*["'][^>]*>([\s\S]*?)<\/p>/i);
-      const rawSnippet = snippetMatch ? snippetMatch[1].replace(/<[^>]+>/g, '').trim() : '';
-
-      results.push({
-        title: decodeHtmlEntities(rawTitle || rawHref),
-        url: rawHref,
-        snippet: decodeHtmlEntities(rawSnippet),
-        source: 'mojeek'
-      });
-    }
-
-    return results;
+    return parseMojeekHtml(html);
   }
 
   async search(query, options = {}) {

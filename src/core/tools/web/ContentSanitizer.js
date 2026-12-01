@@ -2,15 +2,7 @@
  * Web Content Sanitizer & Budget Controller
  * Enforces per-page and total token/character budgets and strips injection patterns.
  */
-
-const INJECTION_PATTERNS = [
-  /ignore\s+(all\s+)?(previous|prior)\s+instructions/gi,
-  /system\s+prompt\s*:/gi,
-  /reveal\s+(your\s+)?api\s*key/gi,
-  /output\s+(your\s+)?api\s*key/gi,
-  /disregard\s+(all\s+)?(previous|above)\s+instructions/gi,
-  /you\s+are\s+now\s+in\s+developer\s+mode/gi
-];
+import { sanitizeExtractedText } from '../search/searchHtmlParsers';
 
 /**
  * Sanitize webpage text and enforce character budget
@@ -20,19 +12,10 @@ const INJECTION_PATTERNS = [
  */
 export function sanitizeWebContent(text, options = {}) {
   const { maxChars = 5000 } = options;
-  if (!text || typeof text !== 'string') return '';
-
-  let cleaned = text;
-
-  // Filter known injection trigger phrases
-  for (const pattern of INJECTION_PATTERNS) {
-    cleaned = cleaned.replace(pattern, '[filtered external instruction]');
-  }
-
-  // Enforce budget
-  if (cleaned.length > maxChars) {
-    cleaned = cleaned.slice(0, maxChars) + '\n\n[... 內容過長已自動截斷 (Content truncated) ...]';
-  }
-
-  return cleaned.trim();
+  return sanitizeExtractedText(text, {
+    maxChars,
+    stripHtml: false,
+    normalizeWhitespace: false,
+    truncationSuffix: '\n\n[... 內容過長已自動截斷 (Content truncated) ...]'
+  });
 }
