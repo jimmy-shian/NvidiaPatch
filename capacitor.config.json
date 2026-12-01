@@ -13,6 +13,10 @@
     },
     "Keyboard": {
       "resize": "none"
+    },
+    "SystemBars": {
+      "style": "DARK",
+      "insetsHandling": "disable"
     }
   }
 }

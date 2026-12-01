@@ -9,12 +9,13 @@ import android.util.Log;
 import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.SystemBarStyle;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 import org.json.JSONObject;
@@ -92,6 +93,12 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         setTheme(R.style.AppTheme_NoActionBar);
+        // Enable backwards-compatible edge-to-edge (Android 15+ and earlier) with dark transparent system bars
+        EdgeToEdge.enable(
+                this,
+                SystemBarStyle.dark(Color.TRANSPARENT),
+                SystemBarStyle.dark(Color.TRANSPARENT)
+        );
         registerPlugin(StartupAdPlugin.class);
         super.onCreate(savedInstanceState);
         activeInstance = this;
@@ -121,9 +128,6 @@ public class MainActivity extends BridgeActivity {
                 moveTaskToBack(true);
             }
         });
-
-        // Ensure edge-to-edge window compatibility (Android 15+ targetSdk 35)
-        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
 
         // Set Root Window & DecorView background to pure black #0B0F17
         getWindow().getDecorView().setBackgroundColor(Color.parseColor("#0B0F17"));

@@ -2,8 +2,7 @@ import SplashAd from './components/Common/SplashAd';
 import StudioAnnouncementOverlay from './components/Common/StudioAnnouncementOverlay';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Capacitor } from '@capacitor/core';
-import { StatusBar, Style } from '@capacitor/status-bar';
+import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { useMobileSettings } from './hooks/useMobileSettings';
 import { useMobileChat } from './hooks/useMobileChat';
 import ChatView from './components/Chat/ChatView';
@@ -110,11 +109,9 @@ export default function App() {
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
       try {
-        StatusBar.setStyle({ style: Style.Dark });
-        StatusBar.setBackgroundColor({ color: '#0b0f17' });
-        StatusBar.setOverlaysWebView({ overlay: false });
+        SystemBars.setStyle({ style: SystemBarsStyle.Dark });
       } catch (e) {
-        console.warn('StatusBar initialization:', e);
+        console.warn('SystemBars initialization:', e);
       }
     }
 

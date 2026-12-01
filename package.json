@@ -1,6 +1,6 @@
 {
   "name": "nvidiapatch-mobile",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "NvidiaPatch Mobile Chat - Local-first Android AI Chat & Agent",
   "type": "module",
@@ -24,7 +24,6 @@
     "@capacitor/local-notifications": "^8.3.1",
     "@capacitor/preferences": "^8.0.0",
     "@capacitor/share": "^8.0.2",
-    "@capacitor/status-bar": "^8.0.0",
     "html-to-image": "^1.11.13",
     "i18next": "^26.3.3",
     "i18next-browser-languagedetector": "^8.2.1",
