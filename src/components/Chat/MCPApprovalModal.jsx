@@ -1,33 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { ShieldAlert, Plug, Play, Check, X, AlertTriangle } from 'lucide-react';
-import { GlobalApprovalController } from '../../core/mcp/policies/MCPApprovalController';
+import { ShieldAlert, Plug, Check, X } from 'lucide-react';
+import { useChatToolApproval } from '../../hooks/useChatToolApproval';
 
 export default function MCPApprovalModal() {
   const { t } = useTranslation();
-  const [request, setRequest] = useState(null);
-
-  useEffect(() => {
-    // Register approval handler with global controller
-    GlobalApprovalController.setApprovalHandler(({ type, payload }) => {
-      return new Promise((resolve) => {
-        setRequest({ type, payload, resolve });
-      });
-    });
-
-    return () => {
-      GlobalApprovalController.setApprovalHandler(null);
-    };
-  }, []);
+  const { request, handleDecision } = useChatToolApproval();
 
   if (!request) return null;
 
-  const { type, payload, resolve } = request;
-
-  const handleDecision = (allowed, trustScope = 'chat_session') => {
-    resolve({ allowed, trustScope });
-    setRequest(null);
-  };
+  const { type, payload } = request;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fade-in">

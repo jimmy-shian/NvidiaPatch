@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HelpCircle, Send, X } from 'lucide-react';
 import { GlobalInteractionCoordinator } from '../../core/mcp/MCPInteractionCoordinator';
+import { NativeStreamClient } from '../../core/network/nativeStreamClient';
+import { NotificationService, formatStageNotificationText } from '../../core/notifications/notificationService';
 
 export default function MRTRInputModal() {
   const { t } = useTranslation();
@@ -19,6 +21,19 @@ export default function MRTRInputModal() {
         }
         setFormData(initialForm);
         setInteraction({ interactionId, inputRequests, serverName, toolName, resolve });
+
+        const stageLabel = `等待補充參數（${toolName || serverName || 'MCP'}）`;
+        NativeStreamClient.updateBackgroundNotification(
+          formatStageNotificationText({ stageLabel })
+        );
+        if (typeof document !== 'undefined' && document.hidden) {
+          NotificationService.sendCompletionNotification({
+            conversationId: '',
+            title: `✅ 完成: ${stageLabel}`,
+            body: 'AI 執行工具前需要您補充參數，點擊返回填寫。',
+            isError: false
+          });
+        }
       });
     });
 
@@ -33,11 +48,13 @@ export default function MRTRInputModal() {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    NativeStreamClient.updateBackgroundNotification('⏳ 正在背景繼續處理…');
     resolve({ responses: formData, cancelled: false });
     setInteraction(null);
   };
 
   const handleCancel = () => {
+    NativeStreamClient.updateBackgroundNotification('✅ 完成: 已取消參數補充');
     resolve({ cancelled: true });
     setInteraction(null);
   };
