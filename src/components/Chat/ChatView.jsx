@@ -398,29 +398,32 @@ export default function ChatView({
       <div
         ref={contextBarRef}
         className={`overflow-hidden transition-opacity duration-150 ${
-          contextBarCollapsed ? 'max-h-0 opacity-0' : 'max-h-16 opacity-100'
+          contextBarCollapsed ? 'max-h-0 opacity-0' : 'max-h-24 opacity-100'
         }`}
         aria-hidden={contextBarCollapsed}
       >
-        <div className="flex items-center justify-between px-3.5 py-1.5 bg-[#0b101a] border-b border-slate-800/60 text-[11px] text-slate-400 select-none">
-          <div className="flex items-center gap-1.5 truncate">
-            <Zap size={11} className={isNearLimit ? "text-amber-400" : "text-emerald-400"} />
-            <span className="font-mono">
-              Context: {formatTokenNumber(usedTokens)} / {formatTokenNumber(maxTokens)}
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#0b101a] border-b border-slate-800/60 text-[11px] text-slate-400 select-none">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0 flex-1">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+              <Zap size={11} className={`shrink-0 ${isNearLimit ? "text-amber-400" : "text-emerald-400"}`} />
+              <span className="font-sans text-slate-300">{t('chat.contextLabel', '上下文')}</span>
+              <span className="font-mono tabular-nums">
+                {formatTokenNumber(usedTokens)}/{formatTokenNumber(maxTokens)}
+              </span>
             </span>
             {isCompressing ? (
-              <span className="flex items-center gap-1 text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-1.5 py-0.2 rounded-md font-sans text-[10px] animate-pulse">
-                <Loader2 size={10} className="animate-spin" />
+              <span className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-1.5 py-0.5 rounded-md font-sans text-[10px] animate-pulse">
+                <Loader2 size={10} className="animate-spin shrink-0" />
                 <span>{t('chat.compressing', '壓縮中…')}</span>
               </span>
             ) : isOverThreshold ? (
-              <span className="flex items-center gap-1 text-rose-400 bg-rose-950/60 border border-rose-800/60 px-1.5 py-0.2 rounded-md font-sans text-[10px]">
-                <AlertCircle size={10} />
+              <span className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap text-rose-400 bg-rose-950/60 border border-rose-800/60 px-1.5 py-0.5 rounded-md font-sans text-[10px]">
+                <AlertCircle size={10} className="shrink-0" />
                 <span>{t('chat.limit80', '達 80% 上限')}</span>
               </span>
             ) : isNearLimit ? (
-              <span className="flex items-center gap-1 text-amber-400 bg-amber-950/60 border border-amber-800/60 px-1.5 py-0.2 rounded-md font-sans text-[10px]">
-                <AlertCircle size={10} />
+              <span className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap text-amber-400 bg-amber-950/60 border border-amber-800/60 px-1.5 py-0.5 rounded-md font-sans text-[10px]">
+                <AlertCircle size={10} className="shrink-0" />
                 <span>{t('chat.nearLimit', '接近壓縮門檻')}</span>
               </span>
             ) : null}
@@ -464,7 +467,7 @@ export default function ChatView({
           onTouchEnd={handleTouchEnd}
           onTouchCancel={handleTouchEnd}
           onWheel={handleWheel}
-          className="h-full chat-scroll-container p-2 sm:p-4 pb-8 space-y-2 max-w-full relative"
+          className="h-full chat-scroll-container p-2 sm:p-4 pb-2 space-y-2 max-w-full relative"
           style={{ scrollBehavior: 'auto', overflowAnchor: 'auto' }}
         >
           <div key={conversation?.id || 'empty_conv'} className="animate-chat-switch space-y-2">
@@ -555,7 +558,7 @@ export default function ChatView({
                 ))
             )}
             <InlineWaitingAd isStreaming={isStreaming} />
-            <div ref={messagesEndRef} className="h-6 w-full shrink-0" style={{ overflowAnchor: 'none' }} />
+            <div ref={messagesEndRef} className="h-0 w-full shrink-0 !mt-0" style={{ overflowAnchor: 'none' }} />
           </div>
         </main>
 
@@ -565,8 +568,8 @@ export default function ChatView({
             type="button"
             onClick={() => setContextBarCollapsed(false)}
             className="absolute top-0 left-0 right-0 z-20 h-2 flex items-start"
-            title={t('chat.showContextUsage', '顯示 Context 用量')}
-            aria-label={t('chat.showContextUsage', '顯示 Context 用量')}
+            title={t('chat.showContextUsage', '顯示上下文用量')}
+            aria-label={t('chat.showContextUsage', '顯示上下文用量')}
           >
             <span className="block h-[2px] w-full bg-slate-800/80" />
             <span
