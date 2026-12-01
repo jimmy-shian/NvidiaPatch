@@ -1,84 +1,24 @@
 import React, { useEffect, useState } from 'react';
+import {
+  isAllowedUrl,
+  renderRichTitleHtml,
+  renderRichAnnouncementHtml,
+  buildRichStyleCss,
+} from '../../lib/shared/richTextSanitizer';
+import {
+  STUDIO_ANNOUNCEMENTS_URL,
+  fetchEligibleAnnouncement,
+  markDismissed,
+} from '../../lib/shared/studioAnnouncements';
 
-export const STUDIO_ANNOUNCEMENTS_URL = 'https://home.yesolve-studio.workers.dev/announcements.json';
+export { STUDIO_ANNOUNCEMENTS_URL };
 
-const KEY_SEEN_IDS = 'yesolve_announcements_seen_ids';
-const KEY_DAILY_LAST = 'yesolve_announcements_daily_last';
-
-function localDateKey() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function parseJsonSafe(raw, fallback) {
-  if (!raw) return fallback;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return fallback;
-  }
-}
-
-function isAllowedUrl(raw) {
-  if (!raw) return false;
-  const trimmed = String(raw).trim().toLowerCase();
-  return trimmed.startsWith('https://') || trimmed.startsWith('http://');
-}
-
-function isEligible(appId, item) {
-  if (!item || !item.id || item.enabled === false) return false;
-  if (!item.title?.trim() && !item.message?.trim()) return false;
-
-  const targets = Array.isArray(item.apps)
-    ? item.apps.map((a) => String(a).trim().toLowerCase())
-    : [];
-  if (targets.length > 0 && !targets.includes('all') && !targets.includes(appId.toLowerCase())) {
-    return false;
-  }
-
-  const nowMs = Date.now();
-  if (item.start_at?.trim()) {
-    const startMs = Date.parse(item.start_at.trim());
-    if (!Number.isFinite(startMs) || nowMs < startMs) return false;
-  }
-  if (item.end_at?.trim()) {
-    const endMs = Date.parse(item.end_at.trim());
-    if (!Number.isFinite(endMs) || nowMs > endMs) return false;
-  }
-
-  const freq = String(item.frequency || 'once').trim().toLowerCase();
-  if (freq === 'always') return true;
-  if (freq === 'daily') {
-    const dailyMap = parseJsonSafe(localStorage.getItem(KEY_DAILY_LAST), {});
-    return dailyMap[item.id] !== localDateKey();
-  }
-  const seenIds = parseJsonSafe(localStorage.getItem(KEY_SEEN_IDS), []);
-  return !seenIds.includes(item.id);
-}
-
-function markDismissed(item) {
-  if (!item?.id) return;
-  try {
-    const freq = String(item.frequency || 'once').trim().toLowerCase();
-    if (freq === 'always') return;
-    if (freq === 'daily') {
-      const dailyMap = parseJsonSafe(localStorage.getItem(KEY_DAILY_LAST), {});
-      dailyMap[item.id] = localDateKey();
-      localStorage.setItem(KEY_DAILY_LAST, JSON.stringify(dailyMap));
-      return;
-    }
-    const seenIds = parseJsonSafe(localStorage.getItem(KEY_SEEN_IDS), []);
-    if (!seenIds.includes(item.id)) {
-      seenIds.push(item.id);
-      localStorage.setItem(KEY_SEEN_IDS, JSON.stringify(seenIds));
-    }
-  } catch {
-    // ignore storage failures
-  }
-}
+const RICH_STYLE_CSS = buildRichStyleCss({
+  codeColor: '#34d399',
+  blockquoteBorder: '#10b981',
+  blockquoteBg: 'rgba(16,185,129,.08)',
+  linkColor: '#34d399',
+});
 
 export default function StudioAnnouncementOverlay({
   appId,
@@ -90,23 +30,15 @@ export default function StudioAnnouncementOverlay({
 
   useEffect(() => {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 6000);
-    fetch(STUDIO_ANNOUNCEMENTS_URL, {
-      method: 'GET',
-      headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
-      signal: controller.signal,
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((payload) => {
-        const list = Array.isArray(payload?.announcements) ? payload.announcements : [];
-        const matched = list.find((item) => isEligible(appId, item)) || null;
-        setAnnouncement(matched);
+    fetchEligibleAnnouncement(appId, { signal: controller.signal })
+      .then((matched) => {
+        if (!controller.signal.aborted) {
+          setAnnouncement(matched);
+        }
       })
-      .catch(() => undefined)
-      .finally(() => window.clearTimeout(timer));
+      .catch(() => undefined);
 
     return () => {
-      window.clearTimeout(timer);
       controller.abort();
     };
   }, [appId]);
@@ -195,13 +127,16 @@ export default function StudioAnnouncementOverlay({
           boxShadow: '0 20px 48px rgba(0,0,0,0.5)',
         }}
       >
+        <style>{RICH_STYLE_CSS}</style>
         {announcement.title && (
-          <h2 style={{ margin: 0, fontSize: 21, fontWeight: 800, lineHeight: 1.35, color: '#ffffff' }}>
-            {announcement.title}
-          </h2>
+          <h2
+            style={{ margin: 0, fontSize: 21, fontWeight: 800, lineHeight: 1.35, color: '#ffffff' }}
+            dangerouslySetInnerHTML={{ __html: renderRichTitleHtml(announcement.title) }}
+          />
         )}
         {announcement.message && (
           <div
+            className="yesolve-ann-rich"
             style={{
               marginTop: 12,
               maxHeight: '42vh',
@@ -209,11 +144,9 @@ export default function StudioAnnouncementOverlay({
               fontSize: 15,
               lineHeight: 1.65,
               color: '#cbd5e1',
-              whiteSpace: 'pre-wrap',
             }}
-          >
-            {announcement.message}
-          </div>
+            dangerouslySetInnerHTML={{ __html: renderRichAnnouncementHtml(announcement.message) }}
+          />
         )}
         <div style={{ marginTop: 22, display: 'flex', flexDirection: 'column', gap: 10 }}>
           {hasCta && (

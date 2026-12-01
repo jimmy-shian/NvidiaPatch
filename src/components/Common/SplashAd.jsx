@@ -1,15 +1,12 @@
 import adResetConfig from '../../../ad-reset-config.json';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bot } from 'lucide-react';
-import { showNativeAdInSlot, hideNativeAdInSlot, syncNativeAdInSlot } from '../../lib/startup-ad';
+import { useNativeAdSlot } from '../../hooks/useNativeAdSlot';
 import AdSenseSlot from './AdSenseSlot';
 
 /** 統一倒數長度（秒） */
 const AD_DURATION = 5;
-/** 後門略過：5 秒內累計 5 次點擊 */
-const BACKDOOR_WINDOW = 5000;
-const BACKDOOR_CLICKS = 5;
 /** 符合 Google AdMob Native Advanced 標準比例之廣告預留高度 (含 140dp+ MediaView 與標題/CTA) */
 const SPLASH_AD_MIN_HEIGHT = 240;
 
@@ -20,58 +17,23 @@ const SPLASH_AD_MIN_HEIGHT = 240;
  */
 export default function SplashAd({ onFinish, appName = 'NvidiaPatch AI' }) {
   const { t } = useTranslation();
-  if (typeof window !== 'undefined' && adResetConfig.token && localStorage.getItem('yesolve_ad_bypass_reset_token') !== adResetConfig.token) {
-    localStorage.setItem('yesolve_ad_bypass', 'false');
-    localStorage.setItem('yesolve_ad_bypass_reset_token', adResetConfig.token);
-  }
-  const isBypassed = typeof window !== 'undefined' && localStorage.getItem('yesolve_ad_bypass') === 'true';
-
   const [countdown, setCountdown] = useState(AD_DURATION);
-  const [slotHeight, setSlotHeight] = useState(SPLASH_AD_MIN_HEIGHT);
-  const [adSettled, setAdSettled] = useState(false);
-  const clickTimestampsRef = useRef([]);
-  /** 廣告槽：原生平台上由 StartupAdPlugin 在這個位置放真正的 AdMob 原生進階廣告 */
-  const adSlotRef = useRef(null);
 
-  // 原生平台：待容器完成初次排版後掛載 AdMob 原生進階廣告，並確保尺寸比例精準
-  useEffect(() => {
-    if (isBypassed) return;
-    let alive = true;
-    // 最多等待 3 秒讓原生廣告載入，之後即使尚未回填也開始 5 秒倒數
-    const waitTimer = setTimeout(() => {
-      if (alive) setAdSettled(true);
-    }, 3000);
-    const raf = requestAnimationFrame(() => {
-      const slot = adSlotRef.current;
-      if (!alive || !slot) {
-        if (alive) setAdSettled(true);
-        return;
-      }
-      showNativeAdInSlot(slot, 'splash', false).then((result) => {
-        if (!alive) return;
-        setAdSettled(true);
-        if (result?.loaded && result?.height) {
-          setSlotHeight(Math.max(SPLASH_AD_MIN_HEIGHT, result.height));
-          requestAnimationFrame(() => {
-            if (alive && adSlotRef.current) {
-              syncNativeAdInSlot(adSlotRef.current);
-            }
-          });
-        }
-      });
-    });
-    const onResize = () => {
-      if (adSlotRef.current) syncNativeAdInSlot(adSlotRef.current);
-    };
-    window.addEventListener('resize', onResize);
-    return () => {
-      alive = false;
-      clearTimeout(waitTimer);
-      cancelAnimationFrame(raf);
-      window.removeEventListener('resize', onResize);
-      hideNativeAdInSlot();
-    };
-  }, [isBypassed]);
+  const {
+    isBypassed,
+    adSlotRef,
+    slotHeight,
+    isSettled: adSettled,
+    handleBackdoorClick
+  } = useNativeAdSlot({
+    adUnitKey: 'splash',
+    compact: false,
+    minHeight: SPLASH_AD_MIN_HEIGHT,
+    active: true,
+    resetConfig: adResetConfig,
+    settleTimeoutMs: 3000,
+    onBypassTrigger: onFinish
+  });
 
   useEffect(() => {
     if (isBypassed) {
@@ -95,20 +57,6 @@ export default function SplashAd({ onFinish, appName = 'NvidiaPatch AI' }) {
   }, [onFinish, isBypassed, adSettled]);
 
   if (isBypassed) return null;
-
-  // 後門略過：5 秒內累計 5 次點擊
-  const handleBackdoorClick = () => {
-    const now = Date.now();
-    clickTimestampsRef.current = clickTimestampsRef.current.filter((t) => now - t <= BACKDOOR_WINDOW);
-    clickTimestampsRef.current.push(now);
-
-    if (clickTimestampsRef.current.length >= BACKDOOR_CLICKS) {
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('yesolve_ad_bypass', 'true');
-      }
-      onFinish();
-    }
-  };
 
   const progressPct = ((AD_DURATION - countdown) / AD_DURATION) * 100;
 

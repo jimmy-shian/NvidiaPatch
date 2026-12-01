@@ -2,16 +2,8 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import AdSenseSlot from '../Common/AdSenseSlot';
 import { isNativeApp } from '../../lib/adsense';
-import {
-  showNativeAdInSlot,
-  hideNativeAdInSlot,
-  syncNativeAdInSlot,
-  onNativeAdHidden
-} from '../../lib/startup-ad';
-
-/** 後門略過：5 秒內累計 5 次點擊 */
-const BACKDOOR_WINDOW = 5000;
-const BACKDOOR_CLICKS = 5;
+import { isAdBypassed } from '../../lib/shared/adBypass';
+import { useNativeAdSlot } from '../../hooks/useNativeAdSlot';
 
 /** 預設廣告載入中預留高度 (匹配 compact 原生卡含 132dp+ MediaView + 標題 + 按鈕之實測 ~285dp 尺寸) */
 const INITIAL_PLACEHOLDER_HEIGHT = 285;
@@ -31,14 +23,39 @@ const AD_CLOSE_GRACE_MS = 800;
  */
 export default function InlineWaitingAd({ isStreaming }) {
   const { t } = useTranslation();
-  const isBypassed = typeof window !== 'undefined' && localStorage.getItem('yesolve_ad_bypass') === 'true';
-  const [adStatus, setAdStatus] = useState(() => (isStreaming && !isBypassed ? 'loading' : 'idle')); // idle | loading | loaded | manual_closed
-  const [shouldRender, setShouldRender] = useState(() => Boolean(isStreaming && !isBypassed));
+  const initialBypassed = isAdBypassed();
+  const [adStatus, setAdStatus] = useState(() => (isStreaming && !initialBypassed ? 'loading' : 'idle')); // idle | loading | loaded | manual_closed
+  const [shouldRender, setShouldRender] = useState(() => Boolean(isStreaming && !initialBypassed));
   const native = isNativeApp();
-  const [reservedHeight, setReservedHeight] = useState(INITIAL_PLACEHOLDER_HEIGHT);
-  const clickTimestampsRef = useRef([]);
-  const adSlotRef = useRef(null);
   const manualClosedForStreamRef = useRef(false);
+
+  const handleClose = useCallback(() => {
+    manualClosedForStreamRef.current = true;
+    setAdStatus('manual_closed');
+    setShouldRender(false);
+  }, []);
+
+  const {
+    isBypassed,
+    adSlotRef,
+    slotHeight: reservedHeight,
+    handleBackdoorClick,
+    hideSlot
+  } = useNativeAdSlot({
+    adUnitKey: 'floating',
+    compact: true,
+    minHeight: INITIAL_PLACEHOLDER_HEIGHT,
+    active: shouldRender && native,
+    shouldRequest: shouldRender && native && adStatus === 'loading',
+    trackPosition: shouldRender && native && adStatus === 'loaded',
+    retryOnNativeHidden: true,
+    trackScrollSelector: '.chat-scroll-container',
+    onLoaded: () => setAdStatus('loaded'),
+    onBypassTrigger: () => {
+      handleClose();
+      hideSlot();
+    }
+  });
 
   // 1. 生命週期：只要 isStreaming 為 true，廣告卡片必須持續展示直到「最終完成」
   useEffect(() => {
@@ -62,88 +79,7 @@ export default function InlineWaitingAd({ isStreaming }) {
       }, AD_CLOSE_GRACE_MS);
       return () => clearTimeout(closeTimer);
     }
-  }, [isStreaming, isBypassed, shouldRender]);
-
-  // 2. 原生廣告載入處理（待 DOM 排版完成後量測槽位寬高再請求 AdMob）
-  useEffect(() => {
-    if (!shouldRender || !native || adStatus !== 'loading') return undefined;
-    let alive = true;
-    let inFlight = false;
-    let rafId = 0;
-    const request = () => {
-      const slot = adSlotRef.current;
-      if (!alive || !slot || !slot.isConnected || inFlight) return;
-      inFlight = true;
-      showNativeAdInSlot(slot, 'floating', true).then((result) => {
-        if (!alive) return;
-        if (result?.loaded && result?.height) {
-          setAdStatus('loaded');
-          setReservedHeight(Math.max(INITIAL_PLACEHOLDER_HEIGHT, result.height));
-          requestAnimationFrame(() => {
-            if (alive && slot?.isConnected) {
-              syncNativeAdInSlot(slot);
-            }
-          });
-        } else {
-          inFlight = false;
-          // 若無填充或載入中，維持展示符合比例的贊助骨架卡，不提早消失
-          setReservedHeight(INITIAL_PLACEHOLDER_HEIGHT);
-        }
-      }).catch(() => {
-        if (alive) {
-          inFlight = false;
-          setReservedHeight(INITIAL_PLACEHOLDER_HEIGHT);
-        }
-      });
-    };
-
-    rafId = requestAnimationFrame(request);
-    const offHidden = onNativeAdHidden(request);
-    return () => {
-      alive = false;
-      cancelAnimationFrame(rafId);
-      offHidden();
-    };
-  }, [shouldRender, native, adStatus]);
-
-  // 3. 卸載時隱藏廣告層
-  useEffect(() => {
-    if (!shouldRender || !native) return undefined;
-    return () => hideNativeAdInSlot();
-  }, [shouldRender, native]);
-
-  // 4. 對話捲動時同步原生廣告位置
-  useEffect(() => {
-    if (!shouldRender || !native || adStatus !== 'loaded') return undefined;
-    const slot = adSlotRef.current;
-    if (!slot) return undefined;
-    let raf = 0;
-    let lastKey = '';
-    const sync = () => {
-      raf = 0;
-      if (!slot.isConnected) return;
-      const rect = slot.getBoundingClientRect();
-      const key = `${Math.round(rect.left)}:${Math.round(rect.top)}`;
-      if (key === lastKey) return;
-      lastKey = key;
-      syncNativeAdInSlot(slot);
-    };
-    const schedule = () => {
-      if (!raf) raf = requestAnimationFrame(sync);
-    };
-    const scroller = slot.closest('.chat-scroll-container');
-    scroller?.addEventListener('scroll', schedule, { passive: true });
-    window.addEventListener('resize', schedule);
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
-    observer?.observe(slot);
-    sync();
-    return () => {
-      if (raf) cancelAnimationFrame(raf);
-      scroller?.removeEventListener('scroll', schedule);
-      window.removeEventListener('resize', schedule);
-      observer?.disconnect();
-    };
-  }, [shouldRender, native, adStatus]);
+  }, [isStreaming, isBypassed, shouldRender, adSlotRef]);
 
   // Web 端 AdSense 狀態同步
   const handleAdSenseState = useCallback((state) => {
@@ -151,28 +87,6 @@ export default function InlineWaitingAd({ isStreaming }) {
       setAdStatus('loaded');
     }
   }, []);
-
-  // 使用者手動關閉
-  const handleClose = () => {
-    manualClosedForStreamRef.current = true;
-    setAdStatus('manual_closed');
-    setShouldRender(false);
-    hideNativeAdInSlot();
-  };
-
-  // 後門快速略過
-  const handleBackdoorClick = () => {
-    const now = Date.now();
-    clickTimestampsRef.current = clickTimestampsRef.current.filter((t) => now - t <= BACKDOOR_WINDOW);
-    clickTimestampsRef.current.push(now);
-
-    if (clickTimestampsRef.current.length >= BACKDOOR_CLICKS) {
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('yesolve_ad_bypass', 'true');
-      }
-      handleClose();
-    }
-  };
 
   if (!shouldRender || adStatus === 'manual_closed' || isBypassed) {
     return null;
