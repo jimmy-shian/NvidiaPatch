@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import React from 'react';
-import { renderContentWithLineBreaks } from '../MarkdownRenderer';
+import { renderToString } from 'react-dom/server';
+import MarkdownRenderer, {
+  renderContentWithLineBreaks,
+  normalizeMathDelimiters,
+  TableScrollContainer
+} from '../MarkdownRenderer';
 
 describe('Markdown Table & Line Break Transformer', () => {
   it('converts literal <br>, <br/>, <br /> strings into React <br /> elements', () => {
@@ -26,9 +31,7 @@ describe('Markdown Table & Line Break Transformer', () => {
     expect(result).toHaveLength(3);
   });
 
-  it('renders TableScrollContainer with proper touch-action and class structure', async () => {
-    const { renderToString } = await import('react-dom/server');
-    const { TableScrollContainer } = await import('../MarkdownRenderer');
+  it('renders TableScrollContainer with proper touch-action and class structure', () => {
     expect(TableScrollContainer).toBeDefined();
     const html = renderToString(
       React.createElement(TableScrollContainer, null,
@@ -44,5 +47,48 @@ describe('Markdown Table & Line Break Transformer', () => {
     expect(html).toContain('touch-action:pan-x pan-y');
     expect(html).toContain('overscroll-behavior-x:contain');
     expect(html).toContain('測試內容');
+  });
+});
+
+describe('Markdown LaTeX Math Rendering', () => {
+  it('renders inline $...$ and standalone $$...$$ LaTeX formulas via KaTeX', () => {
+    const sample = [
+      '設外層正方形邊長為 $s$，則 $s^2 = 20$',
+      '正方形面積 = 對角線² ÷ 2：',
+      '$$x = \\frac{s^2}{2} = \\frac{20}{2} = 10$$',
+      '答案',
+      '$$\\boxed{x = 10}$$'
+    ].join('\n');
+
+    const html = renderToString(React.createElement(MarkdownRenderer, { content: sample }));
+
+    expect(html).toContain('katex');
+    expect(html).toContain('katex-display');
+    expect(html).toContain('katex-html');
+    expect(html).toContain('mfrac');
+    expect(html).toContain('fbox');
+    expect(html).not.toContain('$$x =');
+    expect(html).not.toContain('$s^2 = 20$');
+  });
+
+  it('supports \\(...\\) and \\[...\\] delimiters while leaving code blocks untouched', () => {
+    const sample = [
+      '行內公式 \\(a^2 + b^2 = c^2\\)',
+      '\\[E = mc^2\\]',
+      '行內程式 `$x + y$` 與 `\\(foo\\)`',
+      '```bash',
+      'echo "$HOME" && echo "\\[not_math\\]"',
+      '```'
+    ].join('\n');
+
+    const normalized = normalizeMathDelimiters(sample);
+    expect(normalized).toContain('$a^2 + b^2 = c^2$');
+    expect(normalized).toContain('`$x + y$`');
+    expect(normalized).toContain('`\\(foo\\)`');
+    expect(normalized).toContain('echo "$HOME" && echo "\\[not_math\\]"');
+
+    const html = renderToString(React.createElement(MarkdownRenderer, { content: sample }));
+    expect(html).toContain('katex-display');
+    expect(html).toContain('$x + y$');
   });
 });

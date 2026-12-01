@@ -114,6 +114,96 @@
     background: rgba(100, 116, 139, 0.5);
     border-radius: 4px;
   }
+
+  /* Markdown Content Typography & Math Rendering */
+  .markdown-content > :first-child {
+    margin-top: 0;
+  }
+
+  .markdown-content > :last-child {
+    margin-bottom: 0;
+  }
+
+  .markdown-content h1,
+  .markdown-content h2,
+  .markdown-content h3,
+  .markdown-content h4 {
+    color: #ffffff;
+    font-weight: 700;
+    line-height: 1.35;
+    margin-top: 1em;
+    margin-bottom: 0.45em;
+  }
+
+  .markdown-content h1 {
+    font-size: 1.15em;
+  }
+
+  .markdown-content h2 {
+    font-size: 1.08em;
+  }
+
+  .markdown-content h3,
+  .markdown-content h4 {
+    font-size: 1em;
+  }
+
+  .markdown-content p {
+    margin-top: 0.45em;
+    margin-bottom: 0.45em;
+  }
+
+  .markdown-content ul {
+    list-style-type: disc;
+    padding-left: 1.25rem;
+    margin-top: 0.45em;
+    margin-bottom: 0.45em;
+  }
+
+  .markdown-content ol {
+    list-style-type: decimal;
+    padding-left: 1.25rem;
+    margin-top: 0.45em;
+    margin-bottom: 0.45em;
+  }
+
+  .markdown-content li {
+    margin-top: 0.2em;
+    margin-bottom: 0.2em;
+  }
+
+  .markdown-content blockquote {
+    border-left: 2px solid #10b981;
+    padding-left: 0.75rem;
+    margin: 0.6em 0;
+    color: #94a3b8;
+  }
+
+  .markdown-content hr {
+    border: 0;
+    border-top: 1px solid rgba(71, 85, 105, 0.6);
+    margin: 0.85em 0;
+  }
+
+  .markdown-content .katex {
+    font-size: 1.05em;
+    color: inherit;
+  }
+
+  .markdown-content .katex-display {
+    margin: 0.65em 0;
+    padding: 0.35rem 0.25rem;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x pan-y;
+    overscroll-behavior-x: contain;
+  }
+
+  .markdown-content .katex-display > .katex {
+    white-space: nowrap;
+  }
 }
 
 /* Animations */

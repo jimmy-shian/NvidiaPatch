@@ -175,4 +175,118 @@ describe('optionsParser', () => {
     expect(r4.added).toBe(false);
     expect(r4.nextInput).toBe('補充備註');
   });
+
+  it('parses single-line numbered list inside <options> (Nvidiapatch (2).png case)', () => {
+    const raw =
+      '談判策略：以比價、審慎為主，避免高壓銷售場合\n' +
+      '<options title="延伸探索"> 1. 深入分析特定遊戲類型的吉日時段 2. 根據八字命盤進行更精準的 daily luck 調適 3. 探討本月整體運勢與重大決策 timing </options>';
+
+    const blocks = parseOptionsBlocks(raw);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toEqual({
+      type: 'markdown',
+      content: '談判策略：以比價、審慎為主，避免高壓銷售場合'
+    });
+    expect(blocks[1]).toEqual({
+      type: 'options',
+      title: '延伸探索',
+      options: [
+        {
+          id: 'opt_1',
+          label: '深入分析特定遊戲類型的吉日時段',
+          desc: '',
+          requirement: '',
+          value: '深入分析特定遊戲類型的吉日時段'
+        },
+        {
+          id: 'opt_2',
+          label: '根據八字命盤進行更精準的 daily luck 調適',
+          desc: '',
+          requirement: '',
+          value: '根據八字命盤進行更精準的 daily luck 調適'
+        },
+        {
+          id: 'opt_3',
+          label: '探討本月整體運勢與重大決策 timing',
+          desc: '',
+          requirement: '',
+          value: '探討本月整體運勢與重大決策 timing'
+        }
+      ]
+    });
+  });
+
+  it('parses multi-line numbered lists and splits bold "**標題**：說明" items', () => {
+    const raw = `<options title="分析方向">
+1. **事業發展**：檢視下半年升遷與轉職契機
+2) **財務規劃**：評估投資風險與偏財運勢
+3、 **整體健康**
+</options>`;
+
+    const blocks = parseOptionsBlocks(raw);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].type).toBe('options');
+    expect(blocks[0].title).toBe('分析方向');
+    expect(blocks[0].options).toEqual([
+      {
+        id: 'opt_1',
+        label: '事業發展',
+        desc: '檢視下半年升遷與轉職契機',
+        requirement: '',
+        value: '事業發展'
+      },
+      {
+        id: 'opt_2',
+        label: '財務規劃',
+        desc: '評估投資風險與偏財運勢',
+        requirement: '',
+        value: '財務規劃'
+      },
+      {
+        id: 'opt_3',
+        label: '整體健康',
+        desc: '',
+        requirement: '',
+        value: '整體健康'
+      }
+    ]);
+  });
+
+  it('parses multi-line bulleted and lettered lists inside <options>', () => {
+    const bulletRaw = `<options title="項目符號">
+- 選項一：基本摘要
+* **深度模式**：完整十二宮剖析
+• 快速重點整理
+</options>`;
+
+    const bulletBlocks = parseOptionsBlocks(bulletRaw);
+    expect(bulletBlocks).toHaveLength(1);
+    expect(bulletBlocks[0].type).toBe('options');
+    expect(bulletBlocks[0].options).toHaveLength(3);
+    expect(bulletBlocks[0].options[0].label).toBe('選項一：基本摘要');
+    expect(bulletBlocks[0].options[1].label).toBe('深度模式');
+    expect(bulletBlocks[0].options[1].desc).toBe('完整十二宮剖析');
+    expect(bulletBlocks[0].options[2].label).toBe('快速重點整理');
+
+    const letterRaw = `<options title="字母清單">
+A. 先看流年運勢
+B) 直接排出命盤
+C） 比較兩種方案
+</options>`;
+
+    const letterBlocks = parseOptionsBlocks(letterRaw);
+    expect(letterBlocks).toHaveLength(1);
+    expect(letterBlocks[0].type).toBe('options');
+    expect(letterBlocks[0].options.map((o) => o.label)).toEqual([
+      '先看流年運勢',
+      '直接排出命盤',
+      '比較兩種方案'
+    ]);
+  });
+
+  it('does not misparse malformed HTML/XML tags like <invalid> as plain-text options', () => {
+    const malformed = '<options title="無效選項"><invalid>1. 不應解析 2. 保護壞標籤</invalid></options>';
+    const blocks = parseOptionsBlocks(malformed);
+    expect(blocks).toEqual([{ type: 'markdown', content: malformed }]);
+  });
 });

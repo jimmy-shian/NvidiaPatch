@@ -1,8 +1,43 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 import remarkBreaks from 'remark-breaks';
+import rehypeKatex from 'rehype-katex';
+import 'katex/dist/katex.min.css';
 import CodeBlock from './CodeBlock';
+
+/**
+ * Normalizes LaTeX math delimiters outside fenced/inline code blocks so both
+ * `$...$`, `$$...$$` (single-line or multi-line), `\(...\)`, and `\[...\]`
+ * render reliably via remark-math + rehype-katex.
+ */
+export function normalizeMathDelimiters(markdown) {
+  if (!markdown || typeof markdown !== 'string') return '';
+  if (!/[$\\]/.test(markdown)) return markdown;
+
+  const fencedSegments = markdown.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g);
+  return fencedSegments
+    .map((segment, idx) => {
+      if (idx % 2 === 1) return segment; // Preserve fenced code blocks
+
+      const inlineSegments = segment.split(/(`+[^`]*?`+)/g);
+      return inlineSegments
+        .map((part, pIdx) => {
+          if (pIdx % 2 === 1) return part; // Preserve inline code spans
+
+          return part
+            // Block LaTeX \[ ... \] -> display math block
+            .replace(/\\\[([\s\S]+?)\\\]/g, (_, expr) => `\n\n$$\n${expr.trim()}\n$$\n\n`)
+            // Inline LaTeX \( ... \) -> inline math $...$
+            .replace(/\\\(([^\r\n]+?)\\\)/g, (_, expr) => `$${expr.trim()}$`)
+            // Standalone single-line $$ ... $$ -> display math block
+            .replace(/^[ \t]*\$\$[ \t]*([^\r\n]+?)[ \t]*\$\$[ \t]*$/gm, (_, expr) => `\n\n$$\n${expr.trim()}\n$$\n\n`);
+        })
+        .join('');
+    })
+    .join('');
+}
 
 /**
  * Safely transforms literal <br>, <br/>, <br /> in text nodes into native React <br /> elements
@@ -131,7 +166,10 @@ function MarkdownLink({ href, children }) {
   );
 }
 
-// Stable components map to prevent React unmounting/remounting DOM during streaming
+// Stable plugins & components maps to prevent React unmounting/remounting DOM during streaming
+const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkBreaks];
+const REHYPE_PLUGINS = [[rehypeKatex, { strict: false, throwOnError: false }]];
+
 const STABLE_MARKDOWN_COMPONENTS = {
   code: MarkdownCodeBlock,
   table: TableScrollContainer,
@@ -141,16 +179,19 @@ const STABLE_MARKDOWN_COMPONENTS = {
   a: MarkdownLink
 };
 
-export default function MarkdownRenderer({ content }) {
-  if (!content) return null;
+export default function MarkdownRenderer({ content, className = '' }) {
+  const normalizedContent = useMemo(() => normalizeMathDelimiters(content), [content]);
+
+  if (!normalizedContent) return null;
 
   return (
-    <div className="markdown-content text-slate-100 text-[14.5px] leading-relaxed break-words">
+    <div className={`markdown-content text-slate-100 text-[14.5px] leading-relaxed break-words min-w-0 max-w-full ${className}`.trim()}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks]}
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
         components={STABLE_MARKDOWN_COMPONENTS}
       >
-        {content}
+        {normalizedContent}
       </ReactMarkdown>
     </div>
   );

@@ -203,6 +203,125 @@ function parseOptionItems(innerXml) {
 }
 
 /**
+ * Extracts multi-line list items whose lines start with the given prefix regex.
+ */
+function extractLineListItems(text, prefixRegex) {
+  const lines = text.split(/\r?\n/);
+  const items = [];
+  let current = null;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const match = line.match(prefixRegex);
+    if (match) {
+      if (current !== null) {
+        items.push(current);
+      }
+      current = (match[1] || '').trim();
+    } else if (current !== null) {
+      current = `${current} ${line}`.trim();
+    }
+  }
+
+  if (current !== null) {
+    items.push(current);
+  }
+
+  return items;
+}
+
+/**
+ * Normalizes a plain-text option entry, stripping wrapping bold markers and
+ * splitting "**標題**：說明" into label + desc when present.
+ */
+function buildPlainOptionItem(rawText, index) {
+  const normalized = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (!normalized) return null;
+
+  let label = '';
+  let desc = '';
+
+  const boldOuterSep = normalized.match(/^\*\*(.+?)\*\*\s*[:：\-—–]\s*(.+)$/);
+  const boldInnerSep = !boldOuterSep && normalized.match(/^\*\*(.+?)\s*[:：]\*\*\s*(.+)$/);
+
+  if (boldOuterSep) {
+    label = boldOuterSep[1].replace(/\*\*/g, '').trim();
+    desc = boldOuterSep[2].replace(/\*\*/g, '').trim();
+  } else if (boldInnerSep) {
+    label = boldInnerSep[1].replace(/\*\*/g, '').trim();
+    desc = boldInnerSep[2].replace(/\*\*/g, '').trim();
+  } else {
+    label = normalized.replace(/^\*\*([\s\S]*)\*\*$/, '$1').replace(/\*\*/g, '').trim();
+  }
+
+  if (!label) return null;
+
+  return {
+    id: `opt_${index + 1}`,
+    label,
+    desc,
+    requirement: '',
+    value: label
+  };
+}
+
+/**
+ * Fallback parser for plain-text numbered, bulleted, or lettered lists
+ * emitted inside <options>...</options> when no <option> XML tags exist.
+ */
+export function parsePlainTextOptionItems(innerXml) {
+  if (!innerXml || typeof innerXml !== 'string') return [];
+  const trimmed = innerXml.trim();
+  if (!trimmed) return [];
+
+  let rawItems = [];
+
+  // 1. Priority: single-line or multi-line numbered list (e.g. "1. ... 2. ... 3. ...")
+  const numberedRegex = /(?<=^|[\s\n])(\d{1,2})\s*[.、)）]\s+/g;
+  const matches = [];
+  let m;
+  while ((m = numberedRegex.exec(trimmed)) !== null) {
+    matches.push({
+      start: m.index,
+      contentStart: m.index + m[0].length
+    });
+  }
+
+  if (matches.length > 0 && (matches[0].start === 0 || matches.length >= 2)) {
+    for (let i = 0; i < matches.length; i += 1) {
+      const sliceStart = matches[i].contentStart;
+      const sliceEnd = i + 1 < matches.length ? matches[i + 1].start : trimmed.length;
+      const segment = trimmed.slice(sliceStart, sliceEnd).trim();
+      if (segment) {
+        rawItems.push(segment);
+      }
+    }
+  }
+
+  // 2. Fallback: multi-line bulleted list ("- ...", "* ...", "• ...")
+  if (rawItems.length === 0) {
+    rawItems = extractLineListItems(trimmed, /^[-*•]\s+(.*)$/);
+  }
+
+  // 3. Fallback: multi-line lettered list ("A. ...", "B) ...", "C、 ...")
+  if (rawItems.length === 0) {
+    rawItems = extractLineListItems(trimmed, /^[A-Za-z][.、)）]\s+(.*)$/);
+  }
+
+  const options = [];
+  for (const item of rawItems) {
+    const built = buildPlainOptionItem(item, options.length);
+    if (built) {
+      options.push(built);
+    }
+  }
+
+  return options;
+}
+
+/**
  * Unwrap code fences if the LLM mistakenly wrapped <options>...</options> inside ```xml ... ```
  */
 function unwrapFencedOptions(content) {
@@ -246,7 +365,13 @@ export function parseOptionsBlocks(content) {
     const rawAttrs = match[1] || '';
     const innerXml = match[2] || '';
     const title = extractAttr(rawAttrs, 'title') || extractAttr(rawAttrs, 'header') || extractAttr(rawAttrs, 'label');
-    const parsedItems = parseOptionItems(innerXml);
+    const xmlItems = parseOptionItems(innerXml);
+    const parsedItems =
+      xmlItems.length > 0
+        ? xmlItems
+        : !/<[a-z]/i.test(innerXml)
+          ? parsePlainTextOptionItems(innerXml)
+          : [];
 
     if (parsedItems.length > 0) {
       segments.push({
