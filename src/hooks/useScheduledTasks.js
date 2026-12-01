@@ -8,7 +8,9 @@ import {
   getSelectedWidgetTaskId,
   setSelectedWidgetTaskId,
   syncWidgetAndNativeSchedules,
-  syncPendingNativeTaskResults
+  syncPendingNativeTaskResults,
+  deleteScheduleRunHistory,
+  clearScheduleRunHistory
 } from '../core/schedule/scheduleEngine';
 
 export function useScheduledTasks({
@@ -171,6 +173,28 @@ export function useScheduledTasks({
     return res;
   }, [loadTasks]);
 
+  const deleteRunHistory = useCallback(async (taskId, target = {}) => {
+    if (!taskId) return null;
+    const updated = await deleteScheduleRunHistory(taskId, {
+      runId: target?.runId || null,
+      conversationId: target?.conversationId || null,
+      providerConfigs: providerConfigsRef.current,
+      skills: skillsRef.current
+    });
+    await loadTasks();
+    return updated;
+  }, [loadTasks]);
+
+  const clearRunHistory = useCallback(async (taskId) => {
+    if (!taskId) return null;
+    const updated = await clearScheduleRunHistory(taskId, {
+      providerConfigs: providerConfigsRef.current,
+      skills: skillsRef.current
+    });
+    await loadTasks();
+    return updated;
+  }, [loadTasks]);
+
   // Keep native AlarmManager & AppWidget synced whenever settings become ready or change
   useEffect(() => {
     if (!isReady) return;
@@ -294,11 +318,15 @@ export function useScheduledTasks({
     const handleNativeEvent = () => {
       checkAndExecuteDueTasks();
     };
+    const handleTasksUpdated = () => {
+      loadTasks();
+    };
 
     document.addEventListener('visibilitychange', handleVisibility);
     if (typeof window !== 'undefined') {
       window.addEventListener('nativeAlarmTriggered', handleNativeEvent);
       window.addEventListener('nativeTaskCompleted', handleNativeEvent);
+      window.addEventListener('scheduledTasksUpdated', handleTasksUpdated);
     }
 
     return () => {
@@ -311,6 +339,7 @@ export function useScheduledTasks({
       if (typeof window !== 'undefined') {
         window.removeEventListener('nativeAlarmTriggered', handleNativeEvent);
         window.removeEventListener('nativeTaskCompleted', handleNativeEvent);
+        window.removeEventListener('scheduledTasksUpdated', handleTasksUpdated);
       }
     };
   }, [isReady, loadTasks]);
@@ -324,6 +353,8 @@ export function useScheduledTasks({
     saveTask,
     deleteTask,
     toggleTask,
-    executeTaskNow
+    executeTaskNow,
+    deleteRunHistory,
+    clearRunHistory
   };
 }

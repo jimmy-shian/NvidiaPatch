@@ -139,7 +139,9 @@ export default function HistoryDrawer({
             currentModelId={currentModelId}
             scheduledTasks={scheduledTasks}
             conversations={conversations}
+            currentConversationId={currentConversationId}
             onSelectConversation={onSelectConversation}
+            onDeleteConversation={onDeleteConversation}
             onCloseDrawer={onClose}
             highlightedTaskId={highlightedTaskId}
           />

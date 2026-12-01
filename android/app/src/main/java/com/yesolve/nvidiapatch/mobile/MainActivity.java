@@ -278,8 +278,18 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void updateBackgroundNotification(String statusText) {
+            StreamForegroundService.updateNotificationStatus(MainActivity.this, statusText);
+        }
+
+        @JavascriptInterface
         public void stopBackgroundExecution() {
             StreamForegroundService.backgroundWorkFinished(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void stopBackgroundExecutionWithStatus(String completionText) {
+            StreamForegroundService.backgroundWorkFinished(MainActivity.this, completionText);
         }
 
         @JavascriptInterface
@@ -334,23 +344,74 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public String getWidgetSelectedTaskId() {
+            try {
+                SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                String val = prefs.getString("widget_selected_task_id", "");
+                return val != null ? val.trim() : "";
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public void syncWidgetState(String tasksListJson, String selectedTaskId, String latestTaskJson) {
+            try {
+                SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                SharedPreferences.Editor editor = prefs.edit();
+                if (tasksListJson != null && !tasksListJson.trim().isEmpty()) {
+                    editor.putString("widget_tasks_list", tasksListJson);
+                }
+                editor.putString("widget_selected_task_id", selectedTaskId != null ? selectedTaskId.trim() : "");
+                if (latestTaskJson != null && !latestTaskJson.trim().isEmpty()) {
+                    editor.putString("widget_latest_task", latestTaskJson);
+                }
+                editor.commit();
+
+                TaskWidgetProvider.refreshAllWidgets(MainActivity.this);
+                Log.d(TAG, "Home Screen Widget state synced atomically");
+            } catch (Exception e) {
+                Log.w(TAG, "syncWidgetState failed: " + e.getMessage());
+            }
+        }
+
+        @JavascriptInterface
         public void updateWidget(String jsonStr) {
             try {
                 if (jsonStr != null && !jsonStr.trim().isEmpty()) {
                     SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-                    prefs.edit().putString("widget_latest_task", jsonStr).commit();
+                    SharedPreferences.Editor editor = prefs.edit();
+                    editor.putString("widget_latest_task", jsonStr);
+
+                    try {
+                        JSONObject updatedObj = new JSONObject(jsonStr);
+                        String targetId = updatedObj.optString("scheduleId", "").trim();
+                        if (targetId.isEmpty()) targetId = updatedObj.optString("taskId", "").trim();
+                        if (!targetId.isEmpty() && !"null".equalsIgnoreCase(targetId)) {
+                            String rawList = prefs.getString("widget_tasks_list", "[]");
+                            org.json.JSONArray arr = new org.json.JSONArray(rawList != null && !rawList.trim().isEmpty() ? rawList : "[]");
+                            boolean replaced = false;
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject item = arr.optJSONObject(i);
+                                if (item == null) continue;
+                                String itemId = item.optString("scheduleId", "").trim();
+                                if (itemId.isEmpty()) itemId = item.optString("taskId", "").trim();
+                                if (targetId.equals(itemId)) {
+                                    arr.put(i, updatedObj);
+                                    replaced = true;
+                                    break;
+                                }
+                            }
+                            if (!replaced) {
+                                arr.put(updatedObj);
+                            }
+                            editor.putString("widget_tasks_list", arr.toString());
+                        }
+                    } catch (Exception ignored) {}
+
+                    editor.commit();
                 }
                 TaskWidgetProvider.refreshAllWidgets(MainActivity.this);
-
-                Intent updateIntent = new Intent(MainActivity.this, TaskWidgetProvider.class);
-                updateIntent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
-                AppWidgetManager appWidgetManager = AppWidgetManager.getInstance(MainActivity.this);
-                ComponentName thisAppWidget = new ComponentName(MainActivity.this.getPackageName(), TaskWidgetProvider.class.getName());
-                int[] appWidgetIds = appWidgetManager.getAppWidgetIds(thisAppWidget);
-                if (appWidgetIds != null && appWidgetIds.length > 0) {
-                    updateIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, appWidgetIds);
-                    MainActivity.this.sendBroadcast(updateIntent);
-                }
                 Log.d(TAG, "Home Screen Widget updated successfully");
             } catch (Exception e) {
                 Log.w(TAG, "updateWidget failed: " + e.getMessage());
@@ -399,7 +460,7 @@ public class MainActivity extends BridgeActivity {
             StreamForegroundService.streamStarted(MainActivity.this);
             try {
                 executor.submit(() -> {
-                    runStreamWithRetry(streamId, urlStr, headersJson, bodyJson, 0);
+                    runStreamWithRetry(streamId, urlStr, headersJson, bodyJson, 0, true);
                 });
             } catch (Exception e) {
                 StreamForegroundService.streamFinished(MainActivity.this);
@@ -407,7 +468,18 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
-        private void runStreamWithRetry(String streamId, String urlStr, String headersJson, String bodyJson, int retryCount) {
+        @JavascriptInterface
+        public void startStreamSilent(String streamId, String urlStr, String headersJson, String bodyJson) {
+            try {
+                executor.submit(() -> {
+                    runStreamWithRetry(streamId, urlStr, headersJson, bodyJson, 0, false);
+                });
+            } catch (Exception e) {
+                Log.d(TAG, "silent stream submit failed: " + e.getMessage());
+            }
+        }
+
+        private void runStreamWithRetry(String streamId, String urlStr, String headersJson, String bodyJson, int retryCount, boolean trackForegroundService) {
             HttpURLConnection conn = null;
             int chunksEmitted = 0;
             try {
@@ -488,7 +560,7 @@ public class MainActivity extends BridgeActivity {
                     if (conn != null) {
                         try { conn.disconnect(); } catch (Exception ignored) {}
                     }
-                    runStreamWithRetry(streamId, urlStr, headersJson, bodyJson, retryCount + 1);
+                    runStreamWithRetry(streamId, urlStr, headersJson, bodyJson, retryCount + 1, trackForegroundService);
                     return;
                 }
                 if (activeConnections.containsKey(streamId)) {
@@ -497,7 +569,9 @@ public class MainActivity extends BridgeActivity {
             } finally {
                 activeConnections.remove(streamId);
                 explicitlyAbortedStreams.remove(streamId);
-                StreamForegroundService.streamFinished(MainActivity.this);
+                if (trackForegroundService) {
+                    StreamForegroundService.streamFinished(MainActivity.this);
+                }
                 if (conn != null) {
                     try {
                         conn.disconnect();

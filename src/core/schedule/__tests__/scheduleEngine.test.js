@@ -3,13 +3,17 @@ import {
   calculateNextRunTime,
   writeWidgetLatestTask,
   cleanTaskSummary,
+  formatWidgetScrollableContent,
   setSelectedWidgetTaskId,
   syncWidgetAndNativeSchedules,
   syncPendingNativeTaskResults,
   extractScheduleResultAndSummary,
   isScheduleConversation,
   formatScheduleRunTitle,
-  buildScheduleHistoryContext
+  buildScheduleHistoryContext,
+  deleteScheduleRunHistory,
+  clearScheduleRunHistory,
+  syncRegeneratedScheduleConversation
 } from '../scheduleEngine';
 import { Preferences } from '@capacitor/preferences';
 import { LocalDB } from '../../storage/localDatabase';
@@ -623,6 +627,316 @@ describe('Schedule Engine & LocalDB Tasks Store', () => {
       expect(result.latestResult.summary).toBe('最新結果 2000');
       expect(result.conversationId).toBe('conv_new_2000');
       expect(result.runHistory.some(r => r.runId === 'run_old_1000')).toBe(true);
+    });
+  });
+
+  describe('Run History Deletion, Scrollable Widget Content & Re-run Widget Sync', () => {
+    it('formats scrollable widget content preserving paragraphs while stripping internal tags', () => {
+      const raw = '<think>internal</think>\n## 今日運勢\n**整體偏吉**，適合推進重要計畫。\n\n建議午後多留意交通。\n<widget-summary>今日偏吉</widget-summary>';
+      const formatted = formatWidgetScrollableContent(raw);
+      expect(formatted).toContain('今日運勢');
+      expect(formatted).toContain('整體偏吉，適合推進重要計畫。');
+      expect(formatted).toContain('建議午後多留意交通。');
+      expect(formatted).not.toContain('<think>');
+      expect(formatted).not.toContain('<widget-summary>');
+      expect(formatted).not.toContain('**');
+    });
+
+    it('deletes a single run history record, removes its conversation, and rolls back latestResult to next newest', async () => {
+      await LocalDB.saveConversation({ id: 'conv_r1', title: 'Run 1', type: 'schedule', scheduleId: 'task_hist', runId: 'run_1', executedAt: 1000 });
+      await LocalDB.saveConversation({ id: 'conv_r2', title: 'Run 2', type: 'schedule', scheduleId: 'task_hist', runId: 'run_2', executedAt: 2000 });
+      await LocalDB.saveScheduledTask({
+        id: 'task_hist',
+        name: '歷史測試',
+        prompt: '分析',
+        time: '08:00',
+        repeat: 'daily',
+        enabled: true,
+        conversationId: 'conv_r2',
+        latestRunId: 'run_2',
+        lastRunAt: 2000,
+        lastRunStatus: 'success',
+        lastRunSummary: '第二次摘要',
+        lastRunFullContent: '第二次完整內容',
+        latestResult: {
+          scheduleId: 'task_hist',
+          runId: 'run_2',
+          executedAt: 2000,
+          status: 'success',
+          summary: '第二次摘要',
+          fullContent: '第二次完整內容',
+          conversationId: 'conv_r2'
+        },
+        runHistory: [
+          {
+            scheduleId: 'task_hist',
+            runId: 'run_2',
+            conversationId: 'conv_r2',
+            executedAt: 2000,
+            status: 'success',
+            summary: '第二次摘要',
+            fullContent: '第二次完整內容'
+          },
+          {
+            scheduleId: 'task_hist',
+            runId: 'run_1',
+            conversationId: 'conv_r1',
+            executedAt: 1000,
+            status: 'success',
+            summary: '第一次摘要',
+            fullContent: '第一次完整內容'
+          }
+        ]
+      });
+
+      const afterDeleteLatest = await deleteScheduleRunHistory('task_hist', {
+        runId: 'run_2',
+        conversationId: 'conv_r2'
+      });
+
+      expect(await LocalDB.getConversation('conv_r2')).toBeNull();
+      expect(afterDeleteLatest.runHistory).toHaveLength(1);
+      expect(afterDeleteLatest.latestRunId).toBe('run_1');
+      expect(afterDeleteLatest.lastRunSummary).toBe('第一次摘要');
+      expect(afterDeleteLatest.conversationId).toBe('conv_r1');
+
+      const afterClear = await clearScheduleRunHistory('task_hist');
+      expect(await LocalDB.getConversation('conv_r1')).toBeNull();
+      expect(afterClear.runHistory).toHaveLength(0);
+      expect(afterClear.latestResult).toBeNull();
+      expect(afterClear.conversationId).toBeNull();
+    });
+
+    it('atomically syncs widget state with fullContent when manually re-running a task', async () => {
+      const { executeScheduledTask } = await import('../scheduleEngine');
+      const syncWidgetStateSpy = vi.fn();
+      const originalWindow = globalThis.window;
+      globalThis.window = {
+        NativeStreamBridge: {
+          syncWidgetState: syncWidgetStateSpy,
+          getWidgetSelectedTaskId: () => 'task_other'
+        },
+        dispatchEvent: vi.fn()
+      };
+
+      try {
+        await LocalDB.saveScheduledTask({
+          id: 'task_other',
+          name: '其他排程',
+          prompt: '其他',
+          time: '09:00',
+          repeat: 'daily',
+          enabled: true,
+          lastRunSummary: '舊任務'
+        });
+        const targetTask = {
+          id: 'task_rerun',
+          name: '每日運勢重跑',
+          prompt: '分析今日運勢',
+          time: '07:30',
+          repeat: 'daily',
+          enabled: true,
+          lastRunAt: 1000,
+          lastRunSummary: '舊的失敗摘要'
+        };
+        await LocalDB.saveScheduledTask(targetTask);
+
+        const mockProvider = {
+          chatStream() {
+            return (async function* () {
+              yield {
+                type: 'chunk',
+                content: '第一段詳細分析內容。\n\n第二段建議事項。\n<widget-summary>重跑成功新摘要</widget-summary>'
+              };
+              yield { type: 'done' };
+            })();
+          }
+        };
+
+        await executeScheduledTask(targetTask, {
+          createProvider: () => mockProvider,
+          force: true
+        });
+
+        expect(syncWidgetStateSpy).toHaveBeenCalled();
+        const [tasksListJson, selectedId, latestJson] = syncWidgetStateSpy.mock.calls[syncWidgetStateSpy.mock.calls.length - 1];
+        expect(selectedId).toBe('task_rerun');
+        const parsedList = JSON.parse(tasksListJson);
+        const parsedLatest = JSON.parse(latestJson);
+        expect(parsedList.length).toBe(2);
+        expect(parsedLatest.taskId).toBe('task_rerun');
+        expect(parsedLatest.summary).toBe('重跑成功新摘要');
+        expect(parsedLatest.fullContent).toContain('第一段詳細分析內容。');
+        expect(parsedLatest.fullContent).toContain('第二段建議事項。');
+      } finally {
+        globalThis.window = originalWindow;
+      }
+    });
+
+    it('updates task latestResult and widget when regenerating inside a schedule conversation', async () => {
+      const conv = {
+        id: 'conv_regen_1',
+        title: '晨間運勢 (2026-11-20 07:30)',
+        type: 'schedule',
+        scheduleId: 'task_regen',
+        runId: 'run_regen_1',
+        executedAt: 5000
+      };
+      await LocalDB.saveConversation(conv);
+      await LocalDB.saveScheduledTask({
+        id: 'task_regen',
+        name: '晨間運勢',
+        prompt: '今日運勢',
+        time: '07:30',
+        repeat: 'daily',
+        enabled: true,
+        conversationId: 'conv_regen_1',
+        latestRunId: 'run_regen_1',
+        lastRunAt: 5000,
+        lastRunStatus: 'success',
+        lastRunSummary: '今日日期未確認',
+        runHistory: [
+          {
+            scheduleId: 'task_regen',
+            runId: 'run_regen_1',
+            conversationId: 'conv_regen_1',
+            executedAt: 5000,
+            status: 'success',
+            summary: '今日日期未確認',
+            fullContent: '今日日期未確認'
+          }
+        ]
+      });
+
+      const updated = await syncRegeneratedScheduleConversation(conv, {
+        content: '2026年11月20日完整吉凶分析。\n<widget-summary>今日大吉，諸事順遂。</widget-summary>',
+        isError: false
+      });
+
+      expect(updated.lastRunSummary).toBe('今日大吉，諸事順遂。');
+      expect(updated.latestResult.fullContent).toContain('2026年11月20日完整吉凶分析');
+      const latestPrefCall = Preferences.set.mock.calls.map(c => c[0]).reverse().find(c => c.key === 'widget_latest_task');
+      expect(JSON.parse(latestPrefCall.value).summary).toBe('今日大吉，諸事順遂。');
+      expect(JSON.parse(latestPrefCall.value).fullContent).toContain('2026年11月20日完整吉凶分析');
+    });
+
+    it('resolves legacy schedule conversation without scheduleId and updates widget atomically on save-and-send / resend', async () => {
+      const syncWidgetStateSpy = vi.fn();
+      const originalWindow = globalThis.window;
+      globalThis.window = {
+        NativeStreamBridge: {
+          syncWidgetState: syncWidgetStateSpy
+        },
+        dispatchEvent: vi.fn()
+      };
+
+      try {
+        const legacyConv = {
+          id: 'conv_task_task_legacy_7000',
+          title: '晨間運勢 (2026-11-20 07:30)',
+          createdAt: 7000
+        };
+        await LocalDB.saveConversation(legacyConv);
+        await LocalDB.saveScheduledTask({
+          id: 'task_legacy',
+          name: '晨間運勢',
+          prompt: '今日吉凶',
+          time: '07:30',
+          repeat: 'daily',
+          enabled: true,
+          conversationId: legacyConv.id,
+          lastRunAt: 7000,
+          lastRunStatus: 'success',
+          lastRunSummary: '舊結果'
+        });
+
+        const updated = await syncRegeneratedScheduleConversation(legacyConv, {
+          content: '## 2026年11月20日運勢\n上午財運旺，適合洽談合作。\n總結：今日大吉，把握上午黃金時段。',
+          isError: false
+        });
+
+        expect(updated).not.toBeNull();
+        expect(updated.id).toBe('task_legacy');
+        expect(updated.lastRunSummary).toBe('今日大吉，把握上午黃金時段。');
+        expect(syncWidgetStateSpy).toHaveBeenCalled();
+        const [, selectedId, latestJson] = syncWidgetStateSpy.mock.calls[syncWidgetStateSpy.mock.calls.length - 1];
+        expect(selectedId).toBe('task_legacy');
+        const parsedLatest = JSON.parse(latestJson);
+        expect(parsedLatest.summary).toBe('今日大吉，把握上午黃金時段。');
+        expect(parsedLatest.fullContent).toContain('上午財運旺，適合洽談合作。');
+      } finally {
+        globalThis.window = originalWindow;
+      }
+    });
+
+    it('updates historical run without overwriting newer day latestResult when editing an older schedule conversation', async () => {
+      const oldConv = {
+        id: 'conv_day1',
+        title: '晨間運勢 (2026-11-19 07:30)',
+        type: 'schedule',
+        scheduleId: 'task_multi_day',
+        runId: 'run_day1',
+        executedAt: 1000
+      };
+      await LocalDB.saveConversation(oldConv);
+      await LocalDB.saveScheduledTask({
+        id: 'task_multi_day',
+        name: '晨間運勢',
+        prompt: '今日運勢',
+        time: '07:30',
+        repeat: 'daily',
+        enabled: true,
+        conversationId: 'conv_day2',
+        latestRunId: 'run_day2',
+        lastRunAt: 2000,
+        lastRunStatus: 'success',
+        lastRunSummary: '今天 11/20 的最新運勢',
+        lastRunFullContent: '今天 11/20 完整內容',
+        latestResult: {
+          scheduleId: 'task_multi_day',
+          runId: 'run_day2',
+          conversationId: 'conv_day2',
+          executedAt: 2000,
+          status: 'success',
+          summary: '今天 11/20 的最新運勢',
+          fullContent: '今天 11/20 完整內容'
+        },
+        runHistory: [
+          {
+            scheduleId: 'task_multi_day',
+            runId: 'run_day2',
+            conversationId: 'conv_day2',
+            executedAt: 2000,
+            status: 'success',
+            summary: '今天 11/20 的最新運勢',
+            fullContent: '今天 11/20 完整內容'
+          },
+          {
+            scheduleId: 'task_multi_day',
+            runId: 'run_day1',
+            conversationId: 'conv_day1',
+            executedAt: 1000,
+            status: 'success',
+            summary: '昨天舊摘要',
+            fullContent: '昨天舊內容'
+          }
+        ]
+      });
+
+      const updated = await syncRegeneratedScheduleConversation(oldConv, {
+        content: '昨天補充修改後的完整分析。\n<widget-summary>昨天更新後摘要</widget-summary>',
+        isError: false
+      });
+
+      // Older run record is updated
+      const day1Record = updated.runHistory.find(r => r.runId === 'run_day1');
+      expect(day1Record.summary).toBe('昨天更新後摘要');
+      expect(day1Record.fullContent).toContain('昨天補充修改後的完整分析');
+
+      // Today's latest result stays intact as latestResult
+      expect(updated.latestRunId).toBe('run_day2');
+      expect(updated.lastRunSummary).toBe('今天 11/20 的最新運勢');
+      expect(updated.conversationId).toBe('conv_day2');
     });
   });
 });

@@ -93,7 +93,8 @@ export async function generateTitleFromPrompt({ prompt, provider, model }) {
       model,
       messages,
       temperature: 0.3,
-      max_tokens: 120
+      max_tokens: 120,
+      silent: true
     });
 
     let rawContent = '';

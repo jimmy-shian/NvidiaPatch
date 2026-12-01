@@ -231,7 +231,7 @@ export class OpenAICompatibleProvider extends ProviderAdapter {
     return probeProviderModelVision(this, modelId, options);
   }
 
-  async *chatStream({ model, messages, temperature = 0.7, max_tokens = 32768, signal, tools = null }) {
+  async *chatStream({ model, messages, temperature = 0.7, max_tokens = 32768, signal, tools = null, silent = false }) {
     const isNvidia = isNvidiaEndpointUrl(this.baseUrl);
     const candidateModels = isNvidia ? generateModelIdCandidates(model) : [model];
     let candIdx = 0;
@@ -264,7 +264,8 @@ export class OpenAICompatibleProvider extends ProviderAdapter {
           url,
           headers,
           body: payload,
-          signal
+          signal,
+          silent
         });
 
         for await (const line of nativeStream) {

@@ -121,7 +121,7 @@ export class NvidiaNimProvider extends OpenAICompatibleProvider {
     return 'unknown';
   }
 
-  async *chatStream({ model, messages, temperature = 0.7, max_tokens = 32768, signal, tools = null }) {
+  async *chatStream({ model, messages, temperature = 0.7, max_tokens = 32768, signal, tools = null, silent = false }) {
     if (!this.apiKey) {
       yield { type: 'error', delta: '請先在設定中填寫 NVIDIA API Key (nvapi-...)' };
       return;
@@ -160,7 +160,8 @@ export class NvidiaNimProvider extends OpenAICompatibleProvider {
           url,
           headers,
           body: payload,
-          signal
+          signal,
+          silent
         });
 
         for await (const line of nativeStream) {

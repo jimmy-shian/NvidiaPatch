@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { OpenAICompatibleProvider } from '../providers/OpenAICompatibleProvider';
 import { NativeStreamClient } from '../network/nativeStreamClient';
 
@@ -38,7 +38,51 @@ describe('NativeStreamClient & Stream SSE Parser', () => {
   it('safely handles background execution bridge calls without crashing when absent', () => {
     expect(() => {
       NativeStreamClient.startBackgroundExecution('test_task');
-      NativeStreamClient.stopBackgroundExecution();
+      NativeStreamClient.updateBackgroundNotification('✅ 完成: 測試階段');
+      NativeStreamClient.stopBackgroundExecution('✅ 完成: 測試完成');
     }).not.toThrow();
+  });
+
+  it('forwards completion status to stopBackgroundExecutionWithStatus and supports silent stream', async () => {
+    const originalWindow = globalThis.window;
+    const stopWithStatusSpy = vi.fn();
+    const updateNotifSpy = vi.fn();
+    const startSilentSpy = vi.fn((streamId) => {
+      queueMicrotask(() => {
+        globalThis.window.__onNativeStreamChunk(streamId, 'data: [DONE]');
+        globalThis.window.__onNativeStreamDone(streamId);
+      });
+    });
+
+    globalThis.window = {
+      NativeStreamBridge: {
+        stopBackgroundExecutionWithStatus: stopWithStatusSpy,
+        updateBackgroundNotification: updateNotifSpy,
+        startStreamSilent: startSilentSpy,
+        startStream: vi.fn()
+      }
+    };
+
+    try {
+      NativeStreamClient.updateBackgroundNotification('✅ 完成: 等待回覆');
+      expect(updateNotifSpy).toHaveBeenCalledWith('✅ 完成: 等待回覆');
+
+      NativeStreamClient.stopBackgroundExecution('✅ 完成: 任務已結束');
+      expect(stopWithStatusSpy).toHaveBeenCalledWith('✅ 完成: 任務已結束');
+
+      const lines = [];
+      for await (const line of NativeStreamClient.stream({
+        url: 'https://example.com/v1/chat/completions',
+        body: { model: 'test' },
+        silent: true
+      })) {
+        lines.push(line);
+      }
+      expect(startSilentSpy).toHaveBeenCalledTimes(1);
+      expect(globalThis.window.NativeStreamBridge.startStream).not.toHaveBeenCalled();
+      expect(lines).toEqual(['data: [DONE]']);
+    } finally {
+      globalThis.window = originalWindow;
+    }
   });
 });

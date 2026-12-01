@@ -48,6 +48,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Home Screen AppWidget Scrollable Content Service -->
+        <service
+            android:name=".TaskWidgetRemoteViewsService"
+            android:permission="android.permission.BIND_REMOTEVIEWS"
+            android:exported="false" />
+
         <!-- Home Screen AppWidget -->
         <receiver
             android:name=".TaskWidgetProvider"

@@ -28,6 +28,19 @@ public class TaskWidgetProvider extends AppWidgetProvider {
     public static final String ACTION_WIDGET_PREV_TASK = "com.yesolve.nvidiapatch.ACTION_WIDGET_PREV_TASK";
     public static final String ACTION_WIDGET_NEXT_TASK = "com.yesolve.nvidiapatch.ACTION_WIDGET_NEXT_TASK";
 
+    static class WidgetTaskSnapshot {
+        String title = "每日排程運勢";
+        String summary = "點擊開啟 NvidiaPatch 設定排程分析。";
+        String fullContent = "點擊開啟 NvidiaPatch 設定排程分析。";
+        String timeStr = "未排程";
+        String conversationId = null;
+        String taskId = null;
+        String lastRunStatus = null;
+        int chosenIdx = 0;
+        int totalTasks = 0;
+        long updatedAt = 0L;
+    }
+
     private static String optCleanString(JSONObject obj, String key) {
         if (obj == null || !obj.has(key) || obj.isNull(key)) return null;
         String val = obj.optString(key, "").trim();
@@ -37,24 +50,9 @@ public class TaskWidgetProvider extends AppWidgetProvider {
         return val;
     }
 
-    @Override
-    public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
-        for (int appWidgetId : appWidgetIds) {
-            updateAppWidget(context, appWidgetManager, appWidgetId);
-        }
-    }
-
-    public static void updateAppWidget(Context context, AppWidgetManager appWidgetManager, int appWidgetId) {
-        RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_task_layout);
-
-        String title = "每日排程運勢";
-        String summary = "點擊開啟 NvidiaPatch 設定排程分析。";
-        String timeStr = "未排程";
-        String conversationId = null;
-        String taskId = null;
-        String lastRunStatus = null;
-        String indexStr = "0/0";
-        int totalTasks = 0;
+    static WidgetTaskSnapshot resolveActiveTask(Context context) {
+        WidgetTaskSnapshot snap = new WidgetTaskSnapshot();
+        if (context == null) return snap;
 
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -70,11 +68,11 @@ public class TaskWidgetProvider extends AppWidgetProvider {
             JSONObject chosenObj = null;
             if (rawList != null && !rawList.trim().isEmpty()) {
                 JSONArray arr = new JSONArray(rawList);
-                totalTasks = arr.length();
-                if (totalTasks > 0) {
+                snap.totalTasks = arr.length();
+                if (snap.totalTasks > 0) {
                     int chosenIdx = 0;
                     if (selectedId != null) {
-                        for (int i = 0; i < totalTasks; i++) {
+                        for (int i = 0; i < snap.totalTasks; i++) {
                             JSONObject item = arr.optJSONObject(i);
                             String itemId = optCleanString(item, "scheduleId");
                             if (itemId == null) itemId = optCleanString(item, "taskId");
@@ -85,7 +83,7 @@ public class TaskWidgetProvider extends AppWidgetProvider {
                         }
                     }
                     chosenObj = arr.optJSONObject(chosenIdx);
-                    indexStr = (chosenIdx + 1) + "/" + totalTasks;
+                    snap.chosenIdx = chosenIdx;
                 }
             }
 
@@ -96,102 +94,146 @@ public class TaskWidgetProvider extends AppWidgetProvider {
                     String fallbackId = optCleanString(chosenObj, "scheduleId");
                     if (fallbackId == null) fallbackId = optCleanString(chosenObj, "taskId");
                     if (fallbackId != null) {
-                        indexStr = "1/1";
-                        totalTasks = 1;
+                        snap.chosenIdx = 0;
+                        snap.totalTasks = 1;
                     }
                 }
             }
 
             if (chosenObj != null) {
                 String t = optCleanString(chosenObj, "title");
-                if (t != null) title = t;
+                if (t != null) snap.title = t;
                 String s = optCleanString(chosenObj, "summary");
-                if (s != null) summary = s;
-                conversationId = optCleanString(chosenObj, "conversationId");
-                taskId = optCleanString(chosenObj, "scheduleId");
-                if (taskId == null) taskId = optCleanString(chosenObj, "taskId");
-                lastRunStatus = optCleanString(chosenObj, "lastRunStatus");
+                if (s != null) snap.summary = s;
+                String fc = optCleanString(chosenObj, "fullContent");
+                snap.fullContent = (fc != null && !fc.isEmpty()) ? fc : snap.summary;
+                snap.conversationId = optCleanString(chosenObj, "conversationId");
+                snap.taskId = optCleanString(chosenObj, "scheduleId");
+                if (snap.taskId == null) snap.taskId = optCleanString(chosenObj, "taskId");
+                snap.lastRunStatus = optCleanString(chosenObj, "lastRunStatus");
+                snap.updatedAt = chosenObj.optLong("updatedAt", 0L);
                 String scheduledTime = optCleanString(chosenObj, "time");
 
-                if ("running".equals(lastRunStatus)) {
-                    timeStr = "執行中…";
-                } else if ("failed".equals(lastRunStatus)) {
-                    timeStr = scheduledTime != null ? ("失敗 · " + scheduledTime) : "執行失敗";
-                    if (!summary.startsWith("⚠️") && !summary.contains("失敗")) {
-                        summary = "⚠️ 失敗：" + summary;
+                if ("running".equals(snap.lastRunStatus)) {
+                    snap.timeStr = "執行中…";
+                } else if ("failed".equals(snap.lastRunStatus)) {
+                    snap.timeStr = scheduledTime != null ? ("失敗 · " + scheduledTime) : "執行失敗";
+                    if (!snap.summary.startsWith("⚠️") && !snap.summary.contains("失敗")) {
+                        snap.summary = "⚠️ 失敗：" + snap.summary;
                     }
-                } else if (chosenObj.has("updatedAt") && chosenObj.optLong("updatedAt", 0) > 0 && conversationId != null) {
-                    long updatedAt = chosenObj.optLong("updatedAt", 0);
+                    if (!snap.fullContent.startsWith("⚠️") && !snap.fullContent.contains("失敗") && !snap.fullContent.contains("錯誤")) {
+                        snap.fullContent = "⚠️ 失敗：" + snap.fullContent;
+                    }
+                } else if (snap.updatedAt > 0L && snap.conversationId != null) {
                     SimpleDateFormat sdf = new SimpleDateFormat("HH:mm", Locale.getDefault());
-                    timeStr = sdf.format(new Date(updatedAt));
+                    snap.timeStr = sdf.format(new Date(snap.updatedAt));
                 } else if (scheduledTime != null) {
-                    timeStr = "⏰ " + scheduledTime;
+                    snap.timeStr = "⏰ " + scheduledTime;
                 }
             }
         } catch (Exception ignored) {}
 
-        views.setTextViewText(R.id.widget_task_title, title);
-        views.setTextViewText(R.id.widget_task_summary, summary);
-        views.setTextViewText(R.id.widget_task_time, timeStr);
-        views.setTextViewText(R.id.widget_task_index, indexStr);
+        return snap;
+    }
 
-        int navVisibility = totalTasks > 1 ? View.VISIBLE : View.GONE;
-        views.setViewVisibility(R.id.widget_btn_prev, navVisibility);
-        views.setViewVisibility(R.id.widget_task_index, navVisibility);
-        views.setViewVisibility(R.id.widget_btn_next, navVisibility);
+    @Override
+    public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+        for (int appWidgetId : appWidgetIds) {
+            updateAppWidget(context, appWidgetManager, appWidgetId);
+        }
+        if (appWidgetIds != null && appWidgetIds.length > 0) {
+            appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_content_list);
+        }
+    }
+
+    public static void updateAppWidget(Context context, AppWidgetManager appWidgetManager, int appWidgetId) {
+        RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_task_layout);
+        WidgetTaskSnapshot snap = resolveActiveTask(context);
+
+        views.setTextViewText(R.id.widget_task_title, snap.title);
+        views.setTextViewText(R.id.widget_task_time, snap.timeStr);
+        views.setTextViewText(R.id.widget_empty_view, snap.summary);
+
+        // Single compact top-right switch button (visible only when > 1 schedule)
+        if (snap.totalTasks > 1) {
+            views.setViewVisibility(R.id.widget_btn_switch, View.VISIBLE);
+            String switchLabel = (snap.chosenIdx + 1) + "/" + snap.totalTasks + " ⇄";
+            views.setTextViewText(R.id.widget_btn_switch, switchLabel);
+        } else {
+            views.setViewVisibility(R.id.widget_btn_switch, View.GONE);
+        }
 
         String footerText;
-        if ("running".equals(lastRunStatus)) {
+        if ("running".equals(snap.lastRunStatus)) {
             footerText = "NvidiaPatch · 正在背景執行排程";
-        } else if ("failed".equals(lastRunStatus)) {
+        } else if ("failed".equals(snap.lastRunStatus)) {
             footerText = "NvidiaPatch · 點擊查看失敗原因";
-        } else if (conversationId != null) {
-            footerText = "NvidiaPatch · 點擊查看完整回覆";
-        } else if (taskId != null) {
+        } else if (snap.conversationId != null) {
+            footerText = "NvidiaPatch · 可上下捲動，點擊開啟完整對話";
+        } else if (snap.taskId != null) {
             footerText = "NvidiaPatch · 點擊查看排程";
         } else {
             footerText = "NvidiaPatch · 點擊新增排程";
         }
         views.setTextViewText(R.id.widget_footer, footerText);
 
-        int pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        int immutableFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            pendingFlags |= PendingIntent.FLAG_IMMUTABLE;
+            immutableFlags |= PendingIntent.FLAG_IMMUTABLE;
         }
 
-        // Prev task button
-        Intent prevIntent = new Intent(context, TaskWidgetProvider.class);
-        prevIntent.setAction(ACTION_WIDGET_PREV_TASK);
-        prevIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
-        PendingIntent prevPi = PendingIntent.getBroadcast(context, 2000 + appWidgetId, prevIntent, pendingFlags);
-        views.setOnClickPendingIntent(R.id.widget_btn_prev, prevPi);
+        // Top-right switch button cycles to next schedule
+        Intent switchIntent = new Intent(context, TaskWidgetProvider.class);
+        switchIntent.setAction(ACTION_WIDGET_NEXT_TASK);
+        switchIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+        PendingIntent switchPi = PendingIntent.getBroadcast(context, 3000 + appWidgetId, switchIntent, immutableFlags);
+        views.setOnClickPendingIntent(R.id.widget_btn_switch, switchPi);
 
-        // Next task button
-        Intent nextIntent = new Intent(context, TaskWidgetProvider.class);
-        nextIntent.setAction(ACTION_WIDGET_NEXT_TASK);
-        nextIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
-        PendingIntent nextPi = PendingIntent.getBroadcast(context, 3000 + appWidgetId, nextIntent, pendingFlags);
-        views.setOnClickPendingIntent(R.id.widget_btn_next, nextPi);
+        // Scrollable ListView backed by TaskWidgetRemoteViewsService
+        Intent serviceIntent = new Intent(context, TaskWidgetRemoteViewsService.class);
+        serviceIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+        serviceIntent.setData(Uri.parse("nvidiapatch://widget_list/" + appWidgetId));
+        views.setRemoteAdapter(R.id.widget_content_list, serviceIntent);
+        views.setEmptyView(R.id.widget_content_list, R.id.widget_empty_view);
 
-        // Click on widget body opens MainActivity and navigates to conversation or schedule tab
-        Intent intent = new Intent(context, MainActivity.class);
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        intent.putExtra("navSource", "widget");
-        if (conversationId != null) {
-            intent.putExtra("conversationId", conversationId);
+        // PendingIntent template for clicking items inside scrollable ListView (must be MUTABLE on Android 12+ for fillInIntent)
+        Intent templateIntent = new Intent(context, MainActivity.class);
+        templateIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        templateIntent.putExtra("navSource", "widget");
+        if (snap.conversationId != null) {
+            templateIntent.putExtra("conversationId", snap.conversationId);
         }
-        if (taskId != null) {
-            intent.putExtra("taskId", taskId);
+        if (snap.taskId != null) {
+            templateIntent.putExtra("taskId", snap.taskId);
+        }
+        int templateFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            templateFlags |= PendingIntent.FLAG_MUTABLE;
+        }
+        PendingIntent templatePi = PendingIntent.getActivity(context, appWidgetId * 10 + 2, templateIntent, templateFlags);
+        views.setPendingIntentTemplate(R.id.widget_content_list, templatePi);
+
+        // Direct open-app PendingIntent for header area & footer
+        Intent openIntent = new Intent(context, MainActivity.class);
+        openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        openIntent.putExtra("navSource", "widget");
+        if (snap.conversationId != null) {
+            openIntent.putExtra("conversationId", snap.conversationId);
+        }
+        if (snap.taskId != null) {
+            openIntent.putExtra("taskId", snap.taskId);
         }
         String uriStr = "nvidiapatch://widget/"
-                + Uri.encode(taskId != null ? taskId : "none")
+                + Uri.encode(snap.taskId != null ? snap.taskId : "none")
                 + "/"
-                + Uri.encode(conversationId != null ? conversationId : "none")
+                + Uri.encode(snap.conversationId != null ? snap.conversationId : "none")
                 + "?w=" + appWidgetId;
-        intent.setData(Uri.parse(uriStr));
+        openIntent.setData(Uri.parse(uriStr));
 
-        PendingIntent pendingIntent = PendingIntent.getActivity(context, appWidgetId * 10 + 1, intent, pendingFlags);
-        views.setOnClickPendingIntent(R.id.widget_container, pendingIntent);
+        PendingIntent openPi = PendingIntent.getActivity(context, appWidgetId * 10 + 1, openIntent, immutableFlags);
+        views.setOnClickPendingIntent(R.id.widget_header_open_area, openPi);
+        views.setOnClickPendingIntent(R.id.widget_footer, openPi);
+        views.setOnClickPendingIntent(R.id.widget_empty_view, openPi);
 
         appWidgetManager.updateAppWidget(appWidgetId, views);
     }
@@ -242,6 +284,7 @@ public class TaskWidgetProvider extends AppWidgetProvider {
             for (int appWidgetId : appWidgetIds) {
                 updateAppWidget(context, appWidgetManager, appWidgetId);
             }
+            appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_content_list);
         }
     }
 
@@ -252,8 +295,12 @@ public class TaskWidgetProvider extends AppWidgetProvider {
             String action = intent.getAction();
             if (ACTION_WIDGET_PREV_TASK.equals(action)) {
                 cycleSelectedTask(context, -1);
+                refreshAllWidgets(context);
+                return;
             } else if (ACTION_WIDGET_NEXT_TASK.equals(action)) {
                 cycleSelectedTask(context, 1);
+                refreshAllWidgets(context);
+                return;
             }
         }
         refreshAllWidgets(context);

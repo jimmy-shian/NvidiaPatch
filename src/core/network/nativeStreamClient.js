@@ -17,8 +17,32 @@ export const NativeStreamClient = {
     }
   },
 
-  stopBackgroundExecution() {
-    if (this.isAvailable() && typeof window.NativeStreamBridge.stopBackgroundExecution === 'function') {
+  updateBackgroundNotification(statusText) {
+    if (!statusText || typeof statusText !== 'string') return;
+    if (this.isAvailable() && typeof window.NativeStreamBridge.updateBackgroundNotification === 'function') {
+      try {
+        window.NativeStreamBridge.updateBackgroundNotification(statusText);
+      } catch (e) {
+        console.warn('[NativeStreamClient] updateBackgroundNotification failed:', e);
+      }
+    }
+  },
+
+  stopBackgroundExecution(completionText = '') {
+    if (!this.isAvailable()) return;
+    const cleanText = typeof completionText === 'string' ? completionText.trim() : '';
+    if (cleanText && typeof window.NativeStreamBridge.stopBackgroundExecutionWithStatus === 'function') {
+      try {
+        window.NativeStreamBridge.stopBackgroundExecutionWithStatus(cleanText);
+        return;
+      } catch (e) {
+        console.warn('[NativeStreamClient] stopBackgroundExecutionWithStatus failed:', e);
+      }
+    }
+    if (cleanText) {
+      this.updateBackgroundNotification(cleanText);
+    }
+    if (typeof window.NativeStreamBridge.stopBackgroundExecution === 'function') {
       try {
         window.NativeStreamBridge.stopBackgroundExecution();
       } catch (e) {
@@ -27,7 +51,7 @@ export const NativeStreamClient = {
     }
   },
 
-  async *stream({ url, headers = {}, body = {}, signal = null }) {
+  async *stream({ url, headers = {}, body = {}, signal = null, silent = false }) {
     if (!this.isAvailable()) {
       throw new Error('NativeStreamBridge not available');
     }
@@ -86,12 +110,22 @@ export const NativeStreamClient = {
       });
     }
 
-    window.NativeStreamBridge.startStream(
-      streamId,
-      url,
-      JSON.stringify(headers),
-      typeof body === 'string' ? body : JSON.stringify(body)
-    );
+    const payloadStr = typeof body === 'string' ? body : JSON.stringify(body);
+    if (silent && typeof window.NativeStreamBridge.startStreamSilent === 'function') {
+      window.NativeStreamBridge.startStreamSilent(
+        streamId,
+        url,
+        JSON.stringify(headers),
+        payloadStr
+      );
+    } else {
+      window.NativeStreamBridge.startStream(
+        streamId,
+        url,
+        JSON.stringify(headers),
+        payloadStr
+      );
+    }
 
     try {
       while (true) {
