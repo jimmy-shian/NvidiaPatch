@@ -416,23 +416,44 @@ export default function MCPManagerTab({
                   </button>
                 </div>
 
-                {/* Row 2: Full-width Endpoint URL + Copy */}
-                <div className="flex items-center gap-1.5 min-w-0 bg-slate-950/60 border border-slate-800/70 rounded-xl px-2.5 py-1.5">
+                {/* Row 2: Unified Endpoint URL (truncated when collapsed, full wrapped when expanded) + Copy & Open */}
+                <div className={`flex gap-1.5 min-w-0 bg-slate-950/60 border border-slate-800/70 rounded-xl px-2.5 py-1.5 ${isExpanded ? 'items-start' : 'items-center'}`}>
                   <p
                     onClick={() => toggleExpand(server.id)}
-                    className="text-[11px] text-slate-400 font-mono truncate select-text selectable-text flex-1 min-w-0 cursor-pointer hover:text-slate-200"
+                    className={`text-[11px] font-mono select-text selectable-text flex-1 min-w-0 cursor-pointer transition-colors ${
+                      isExpanded
+                        ? 'text-emerald-300 break-all leading-relaxed'
+                        : 'text-slate-400 truncate hover:text-slate-200'
+                    }`}
                     title={server.canonicalEndpoint || server.endpoint}
                   >
                     {server.canonicalEndpoint || server.endpoint}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyEndpoint(server.id, server.canonicalEndpoint || server.endpoint)}
-                    className="p-1 text-slate-400 hover:text-emerald-400 hover:bg-slate-800 rounded-md transition-colors shrink-0"
-                    title={t('settings.mcp.copyUrl', '複製連結')}
-                  >
-                    {copiedId === server.id ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyEndpoint(server.id, server.canonicalEndpoint || server.endpoint)}
+                      className={`p-1 rounded-md transition-colors shrink-0 ${
+                        copiedId === server.id
+                          ? 'text-emerald-400 bg-emerald-500/15'
+                          : 'text-slate-400 hover:text-emerald-400 hover:bg-slate-800'
+                      }`}
+                      title={copiedId === server.id ? t('chat.copied', '已複製') : t('settings.mcp.copyUrl', '複製連結')}
+                    >
+                      {copiedId === server.id ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                    </button>
+                    {(server.canonicalEndpoint || server.endpoint) && (
+                      <a
+                        href={server.canonicalEndpoint || server.endpoint}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="p-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded-md transition-colors shrink-0"
+                        title={t('settings.mcp.openBrowser', '外部開啟')}
+                      >
+                        <ExternalLink size={12} />
+                      </a>
+                    )}
+                  </div>
                 </div>
 
                 {/* Row 3: Wrapped Action Controls Bar */}
@@ -481,42 +502,7 @@ export default function MCPManagerTab({
               {/* Tools Accordion Dropdown */}
               {isExpanded && (
                 <div className="px-3.5 pb-3.5 pt-2.5 border-t border-slate-800/80 bg-slate-950/50 space-y-2.5">
-                  {/* Full Endpoint Inspection & 1-Click Copy Card */}
-                  <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-semibold text-slate-400">{t('settings.mcp.endpointLinkLabel', '端點連結')}</span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyEndpoint(server.id, server.canonicalEndpoint || server.endpoint)}
-                          className={`flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-medium border transition-colors ${
-                            copiedId === server.id
-                              ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
-                              : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
-                          }`}
-                        >
-                          {copiedId === server.id ? <Check size={11} /> : <Copy size={11} />}
-                          <span>{copiedId === server.id ? t('chat.copied', '已複製') : t('chat.copyShort', '複製')}</span>
-                        </button>
-                        {(server.canonicalEndpoint || server.endpoint) && (
-                          <a
-                            href={server.canonicalEndpoint || server.endpoint}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white transition-colors"
-                            title={t('settings.mcp.openBrowser', '外部開啟')}
-                          >
-                            <ExternalLink size={11} />
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                    <div className="p-2 rounded-lg bg-black/50 border border-slate-800/80 font-mono text-[11px] text-emerald-300 break-all select-text selectable-text leading-relaxed">
-                      {server.canonicalEndpoint || server.endpoint}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 pt-0.5">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
                     <span>{t('settings.mcp.mountedToolsCount', `可用工具 (${tools.length})`, { count: tools.length })}</span>
                     <span className="text-[10px] text-slate-500 font-mono select-text selectable-text">
                       ID: {server.id}

@@ -69,8 +69,8 @@ export default function PersonalContextTab({ contextSettings = {}, onUpdateConte
     <div className="space-y-4 text-xs">
       <div className="flex items-center justify-between">
         <div>
-          <h4 className="text-sm font-bold text-white mb-0.5">{t('settings.context.title', '個人背景設定')}</h4>
-          <p className="text-slate-400 text-[11px]">{t('settings.context.subtitle', '對話時自動帶入稱謂、語言與回覆風格。')}</p>
+          <h4 className="text-sm font-bold text-white mb-0.5">{t('settings.context.title', '個人背景')}</h4>
+          <p className="text-slate-400 text-[11px]">{t('settings.context.subtitle', '自動帶入偏好設定。')}</p>
         </div>
         {showSavedFeedback && (
           <div className="flex items-center gap-1 text-[11px] text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-2 py-1 rounded-lg animate-fade-in shrink-0">

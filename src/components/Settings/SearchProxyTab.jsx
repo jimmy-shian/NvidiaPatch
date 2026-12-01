@@ -46,33 +46,32 @@ export default function SearchProxyTab({
 
   return (
     <div className="space-y-4 text-xs text-slate-200">
-      {/* Overview Banner */}
-      <div className="p-4 bg-slate-900/80 border border-slate-800 rounded-2xl flex items-start gap-3">
-        <div className="p-2.5 bg-sky-500/10 text-sky-400 rounded-xl shrink-0 mt-0.5">
-          <Cloud size={18} />
+      {/* Overview & Enable Toggle Card */}
+      <div className="p-4 bg-slate-900 border border-slate-800 rounded-2xl flex items-center justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
+          <div className={`p-2.5 rounded-xl shrink-0 mt-0.5 transition-colors ${
+            config.enabled ? 'bg-emerald-500/10 text-emerald-400' : 'bg-sky-500/10 text-sky-400'
+          }`}>
+            <Cloud size={18} />
+          </div>
+          <div className="space-y-0.5 min-w-0">
+            <h4 className="font-bold text-white text-sm">{t('settings.searchProxy.title', '搜尋代理')}</h4>
+            <p className="text-slate-400 text-[11px] leading-relaxed">
+              {config.enabled
+                ? t('settings.searchProxy.enabledDesc', '優先經由 Worker 搜尋')
+                : t('settings.searchProxy.disabledDesc', '使用本機直連搜尋')}
+              {' · '}
+              {t('settings.searchProxy.subtitle', 'Worker 轉發，失敗改直連。')}
+            </p>
+          </div>
         </div>
-        <div className="space-y-1">
-          <h4 className="font-bold text-white text-sm">{t('settings.searchProxy.title', 'Cloudflare 搜尋代理')}</h4>
-          <p className="text-slate-400 text-[11px] leading-relaxed">
-            {t('settings.searchProxy.subtitle', '透過 Worker 轉發搜尋與網頁擷取以提高成功率；失敗時自動改用直連。')}
-          </p>
-        </div>
-      </div>
-
-      {/* Enable Toggle Switch */}
-      <div className="p-3.5 bg-slate-900 border border-slate-800 rounded-2xl flex items-center justify-between">
-        <div>
-          <span className="font-semibold text-white block">{t('settings.searchProxy.enableTitle', '啟用代理搜尋')}</span>
-          <span className="text-[11px] text-slate-400">
-            {config.enabled ? t('settings.searchProxy.enabledDesc', '優先經由 Worker 搜尋') : t('settings.searchProxy.disabledDesc', '使用本機直連搜尋')}
-          </span>
-        </div>
-        <label className="relative inline-flex items-center cursor-pointer">
+        <label className="relative inline-flex items-center cursor-pointer shrink-0">
           <input
             type="checkbox"
             checked={Boolean(config.enabled)}
             onChange={(e) => handleToggle(e.target.checked)}
             className="sr-only peer"
+            aria-label={t('settings.searchProxy.enableTitle', '啟用代理搜尋')}
           />
           <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
         </label>

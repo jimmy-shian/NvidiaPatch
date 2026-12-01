@@ -146,10 +146,10 @@ export default function ProviderConfigTab({
   return (
     <div className="space-y-4 text-xs">
       <div>
-        <h4 className="text-sm font-bold text-white mb-0.5">{t('settings.providers.title', '模型與金鑰設定')}</h4>
+        <h4 className="text-sm font-bold text-white mb-0.5">{t('settings.providers.title', '模型設定')}</h4>
         <p className="text-slate-400 text-[11px] flex items-center gap-1">
           <ShieldCheck size={12} className="text-emerald-400 shrink-0" />
-          <span>{t('settings.providers.subtitle', '自備金鑰（BYOK），本機加密保存。')}</span>
+          <span>{t('settings.providers.subtitle', '自備金鑰，本機加密。')}</span>
         </p>
       </div>
 
