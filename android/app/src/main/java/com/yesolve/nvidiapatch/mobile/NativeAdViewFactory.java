@@ -90,7 +90,8 @@ final class NativeAdViewFactory {
             float ratio = mediaContent.getAspectRatio() > 0f ? mediaContent.getAspectRatio() : 1.77f;
             int minHeight = dp(density, compact ? 132 : 140);
             int maxHeight = dp(density, compact ? 176 : 220);
-            int mediaHeight = (int) Math.max(minHeight, Math.min(maxHeight, inner / ratio));
+            int idealHeight = dp(density, Math.round(inner / ratio));
+            int mediaHeight = Math.max(minHeight, Math.min(maxHeight, idealHeight));
             mediaView = new MediaView(activity);
             LinearLayout.LayoutParams mediaLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, mediaHeight);
@@ -129,6 +130,7 @@ final class NativeAdViewFactory {
             card.addView(bodyView);
         }
 
+        TextView starsView = null;
         if (ad.getStarRating() != null && ad.getStarRating() > 0) {
             TextView stars = new TextView(activity);
             stars.setText("★ " + ad.getStarRating());
@@ -139,6 +141,7 @@ final class NativeAdViewFactory {
             sLp.topMargin = dp(density, 6);
             stars.setLayoutParams(sLp);
             card.addView(stars);
+            starsView = stars;
         }
 
         Button cta = new Button(activity);
@@ -170,6 +173,7 @@ final class NativeAdViewFactory {
         if (headlineView != null) adView.setHeadlineView(headlineView);
         if (bodyView != null) adView.setBodyView(bodyView);
         if (advertiserView != null) adView.setAdvertiserView(advertiserView);
+        if (starsView != null) adView.setStarRatingView(starsView);
         adView.setCallToActionView(cta);
         adView.setNativeAd(ad);
         return adView;

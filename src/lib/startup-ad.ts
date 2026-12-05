@@ -35,6 +35,7 @@ let activeSlot: HTMLElement | null = null;
 
 /** 原生廣告層被釋放時廣播的事件，讓其餘可見廣告槽重新接手。 */
 const NATIVE_AD_HIDDEN = 'startup-ad-hidden';
+const SCROLL_BOUND_TOLERANCE_PX = 4;
 
 /**
  * 監聽原生廣告層被釋放，回傳解除監聽函式。
@@ -74,7 +75,10 @@ export function showNativeAdInSlot(
 
   const scroller = slot.closest('.chat-scroll-container');
   const scrollerRect = scroller ? scroller.getBoundingClientRect() : null;
-  const inScroller = !scrollerRect || (rect.top >= scrollerRect.top && rect.bottom <= scrollerRect.bottom);
+  const inScroller = !scrollerRect || (
+    rect.top >= scrollerRect.top - SCROLL_BOUND_TOLERANCE_PX &&
+    rect.bottom <= scrollerRect.bottom + SCROLL_BOUND_TOLERANCE_PX
+  );
   const visible = inScroller && rect.top < viewportHeight;
 
   activeSlot = slot;
@@ -86,7 +90,10 @@ export function showNativeAdInSlot(
     compact,
     visible,
   })
-    .then((result) => (activeSlot === slot ? result : null))
+    .then((result) => {
+      if (!result?.loaded && activeSlot === slot) activeSlot = null;
+      return activeSlot === slot ? result : null;
+    })
     .catch((error) => {
       console.warn('[AdMob] native ad was skipped:', error);
       // 請求失敗時僅釋放佔用，不派發事件，避免多個 slot 在錯誤情境下互相觸發重試迴圈。
@@ -108,7 +115,10 @@ export function syncNativeAdInSlot(slot: HTMLElement | null): void {
   const scroller = slot.closest('.chat-scroll-container');
   if (scroller) {
     const scrollerRect = scroller.getBoundingClientRect();
-    if (rect.top < scrollerRect.top || rect.bottom > scrollerRect.bottom) {
+    if (
+      rect.top < scrollerRect.top - SCROLL_BOUND_TOLERANCE_PX ||
+      rect.bottom > scrollerRect.bottom + SCROLL_BOUND_TOLERANCE_PX
+    ) {
       visible = false;
     }
   }

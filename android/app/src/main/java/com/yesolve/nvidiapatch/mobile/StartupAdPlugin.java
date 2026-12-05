@@ -98,6 +98,7 @@ public class StartupAdPlugin extends Plugin {
                     public void onAdFailedToLoad(@NonNull LoadAdError error) {
                         Log.w(TAG, "NativeAd failed: code=" + error.getCode() + " domain=" + error.getDomain() + " msg=" + error.getMessage());
                         if (settled.compareAndSet(false, true)) {
+                            handler.removeCallbacks(timeout);
                             resolveLoaded(call, false);
                         }
                     }
@@ -157,6 +158,18 @@ public class StartupAdPlugin extends Plugin {
     @PluginMethod
     public void showAppOpen(PluginCall call) {
         resolveShown(call, false);
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        loadGeneration.incrementAndGet();
+        Activity activity = getActivity();
+        if (activity != null) {
+            activity.runOnUiThread(this::hideOverlayInternal);
+        } else {
+            hideOverlayInternal();
+        }
+        super.handleOnDestroy();
     }
 
     // ------------------------------------------------------------------ //

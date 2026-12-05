@@ -18,6 +18,7 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
+import com.google.android.gms.ads.MobileAds;
 import org.json.JSONObject;
 
 import android.appwidget.AppWidgetManager;
@@ -101,6 +102,7 @@ public class MainActivity extends BridgeActivity {
         );
         registerPlugin(StartupAdPlugin.class);
         super.onCreate(savedInstanceState);
+        new Thread(() -> MobileAds.initialize(getApplicationContext(), status -> {})).start();
         activeInstance = this;
 
         // Register NativeStreamBridge synchronously so window.NativeStreamBridge is available immediately
