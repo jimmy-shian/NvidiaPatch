@@ -371,7 +371,13 @@
       "privacyTitle": "本機優先與隱私",
       "privacy1": "免帳號登入。",
       "privacy2": "對話、背景與技能僅存於本機。",
-      "privacy3": "API Key 由本機安全加密保存。"
+      "privacy3": "API Key 由本機安全加密保存。",
+      "apiKeyGuideTitle": "NVIDIA API Key 申請說明",
+      "apiKeyStep1": "前往 build.nvidia.com 註冊或登入 NVIDIA 帳號。",
+      "apiKeyStep2": "依畫面提示完成 Email 與手機簡訊驗證以啟用 API 存取權限。",
+      "apiKeyStep3": "點選右上角頭像進入「API Keys」，按「Generate API Key」建立 nvapi- 開頭金鑰。",
+      "apiKeyStep4": "立即複製金鑰，貼至「模型設定」頁籤的 API Key 欄位即可使用。",
+      "openNvidiaPortal": "前往 build.nvidia.com 申請"
     }
   },
   "meihua": {

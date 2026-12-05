@@ -371,7 +371,13 @@
       "privacyTitle": "ローカル優先とプライバシー",
       "privacy1": "アカウント登録・ログイン不要。",
       "privacy2": "履歴・背景・スキルは端末内のみに保存。",
-      "privacy3": "API キーは端末内で暗号化保護されます。"
+      "privacy3": "API キーは端末内で暗号化保護されます。",
+      "apiKeyGuideTitle": "NVIDIA API キーの取得手順",
+      "apiKeyStep1": "build.nvidia.com にアクセスし、NVIDIA アカウントを登録またはログインします。",
+      "apiKeyStep2": "画面の案内に従い、メール認証と SMS 電話番号認証を完了して API 利用を有効化します。",
+      "apiKeyStep3": "右上のアイコンから「API Keys」を開き、「Generate API Key」で nvapi- キーを生成します。",
+      "apiKeyStep4": "表示されたキーをすぐコピーし、「モデル設定」タブの API キー欄に貼り付けます。",
+      "openNvidiaPortal": "build.nvidia.com を開く"
     }
   },
   "meihua": {

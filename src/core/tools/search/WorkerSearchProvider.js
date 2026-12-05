@@ -8,7 +8,8 @@ import { HttpClient } from '../../network/httpClient';
 import { LocalDB } from '../../storage/localDatabase';
 import { SecureStorage } from '../../security/secureStorage';
 
-export const DEFAULT_WORKER_SEARCH_URL = 'https://your-search-proxy.xxx.workers.dev';
+export const DEFAULT_WORKER_SEARCH_URL = 'https://home.yesolve-studio.workers.dev/api/nvidiapatch';
+export const DEFAULT_WORKER_SEARCH_API_KEY = 'ys_np_41cc3b77c0c37a221ce850bf7317cb81';
 
 export const WORKER_SEARCH_CONFIG_KEYS = {
   URL: 'cloudflare_worker_search_url',
@@ -26,17 +27,21 @@ export class WorkerSearchProvider extends SearchProvider {
    * @returns {Promise<{ enabled: boolean, url: string, apiKey: string }>}
    */
   static async getConfig() {
-    const enabled = await LocalDB.getContextSetting(WORKER_SEARCH_CONFIG_KEYS.ENABLED, 'false');
-    const url = await LocalDB.getContextSetting(WORKER_SEARCH_CONFIG_KEYS.URL, '');
+    const enabled = await LocalDB.getContextSetting(WORKER_SEARCH_CONFIG_KEYS.ENABLED, 'true');
+    const url = await LocalDB.getContextSetting(WORKER_SEARCH_CONFIG_KEYS.URL, DEFAULT_WORKER_SEARCH_URL);
     let apiKey = '';
     try {
       apiKey = await SecureStorage.getItem(WORKER_SEARCH_CONFIG_KEYS.API_KEY) || '';
     } catch (_) {}
 
+    const resolvedUrl = (url || '').trim().replace(/\/+$/, '');
+    const trimmedKey = (apiKey || '').trim();
+    const resolvedKey = trimmedKey || (resolvedUrl === DEFAULT_WORKER_SEARCH_URL ? DEFAULT_WORKER_SEARCH_API_KEY : '');
+
     return {
       enabled: enabled === 'true' || enabled === true,
-      url: (url || '').trim().replace(/\/+$/, ''),
-      apiKey: (apiKey || '').trim()
+      url: resolvedUrl,
+      apiKey: resolvedKey
     };
   }
 

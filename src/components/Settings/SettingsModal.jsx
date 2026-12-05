@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { X, Server, User, Sparkles, Plug, Info, ShieldCheck, Cloud } from 'lucide-react';
+import { X, Server, User, Sparkles, Plug, Info, ShieldCheck, Cloud, Key, ExternalLink } from 'lucide-react';
 import { APP_VERSION } from '../../version';
 import ProviderConfigTab from './ProviderConfigTab';
 import PersonalContextTab from './PersonalContextTab';
@@ -444,6 +444,28 @@ export default function SettingsModal({
                     <li>{t('settings.about.privacy2', '對話、背景與技能僅存於本機。')}</li>
                     <li>{t('settings.about.privacy3', 'API Key 由本機安全加密保存。')}</li>
                   </ul>
+                </div>
+
+                <div className="p-4 bg-slate-900/60 border border-slate-800 rounded-2xl space-y-2.5">
+                  <div className="flex items-center gap-1.5">
+                    <Key size={13} className="text-emerald-400 shrink-0" />
+                    <h5 className="font-bold text-white text-xs">{t('settings.about.apiKeyGuideTitle', 'NVIDIA API Key 申請說明')}</h5>
+                  </div>
+                  <ol className="list-decimal list-inside text-slate-400 space-y-1.5 text-[11px] leading-relaxed">
+                    <li>{t('settings.about.apiKeyStep1', '前往 build.nvidia.com 註冊或登入 NVIDIA 帳號。')}</li>
+                    <li>{t('settings.about.apiKeyStep2', '依畫面提示完成 Email 與手機簡訊驗證以啟用 API 存取權限。')}</li>
+                    <li>{t('settings.about.apiKeyStep3', '點選右上角頭像進入「API Keys」，按「Generate API Key」建立 nvapi- 開頭金鑰。')}</li>
+                    <li>{t('settings.about.apiKeyStep4', '立即複製金鑰，貼至「模型設定」頁籤的 API Key 欄位即可使用。')}</li>
+                  </ol>
+                  <a
+                    href="https://build.nvidia.com/settings/api-keys"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 text-[11px] font-semibold transition-colors"
+                  >
+                    <span>{t('settings.about.openNvidiaPortal', '前往 build.nvidia.com 申請')}</span>
+                    <ExternalLink size={12} />
+                  </a>
                 </div>
               </div>
             </div>

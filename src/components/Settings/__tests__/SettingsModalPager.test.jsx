@@ -40,6 +40,8 @@ describe('SettingsModal Linked Horizontal Swipe Pager', () => {
     expect(html).toContain('MCP 擴充工具');
     expect(html).toContain('搜尋代理');
     expect(html).toContain('本機優先與隱私');
+    expect(html).toContain('NVIDIA API Key 申請說明');
+    expect(html).toContain('https://build.nvidia.com/settings/api-keys');
   });
 
   it('applies edge rubber-band resistance at first and last tabs and 1:1 tracking in between', () => {

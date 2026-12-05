@@ -371,7 +371,13 @@
       "privacyTitle": "로컬 우선 및 개인정보 보호",
       "privacy1": "계정 로그인이 필요 없습니다.",
       "privacy2": "대화, 배경, 스킬은 기기에만 저장됩니다.",
-      "privacy3": "API 키는 기기 내에 암호화 보관됩니다."
+      "privacy3": "API 키는 기기 내에 암호화 보관됩니다.",
+      "apiKeyGuideTitle": "NVIDIA API 키 발급 안내",
+      "apiKeyStep1": "build.nvidia.com에 접속해 NVIDIA 계정에 가입하거나 로그인합니다.",
+      "apiKeyStep2": "이메일 및 휴대폰 SMS 인증을 완료해 API 접근 권한을 활성화합니다.",
+      "apiKeyStep3": "우측 상단 프로필 메뉴의 API Keys에서 Generate API Key를 눌러 nvapi- 키를 생성합니다.",
+      "apiKeyStep4": "생성된 키를 즉시 복사해 모델 설정 탭의 API 키 입력란에 붙여 넣으세요.",
+      "openNvidiaPortal": "build.nvidia.com 열기"
     }
   },
   "meihua": {

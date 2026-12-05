@@ -371,7 +371,13 @@
       "privacyTitle": "Local-First & Privacy",
       "privacy1": "No account login required.",
       "privacy2": "Chats, context, and skills stay on your device.",
-      "privacy3": "API keys are encrypted locally."
+      "privacy3": "API keys are encrypted locally.",
+      "apiKeyGuideTitle": "How to Get an NVIDIA API Key",
+      "apiKeyStep1": "Visit build.nvidia.com and sign in or create an NVIDIA account.",
+      "apiKeyStep2": "Complete email and SMS phone verification to unlock API access.",
+      "apiKeyStep3": "Open your profile menu, go to API Keys, and click Generate API Key to create an nvapi- key.",
+      "apiKeyStep4": "Copy the key immediately and paste it into the API Key field in Model Settings.",
+      "openNvidiaPortal": "Open build.nvidia.com"
     }
   },
   "meihua": {
