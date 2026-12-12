@@ -27,6 +27,7 @@ const { apiKeys, stats } = require('../../../database');
 const { addLog } = require('../../logs/logger');
 const { reserveSlot, waitForSlot } = require('../keyQueue');
 const { resolveChatCompletionsUrl, isCustomUpstreamUrl } = require('../../utils/urlHelper');
+const { classify429Error } = require('../../engine/upstreamErrorDetector');
 const {
   generateModelIdCandidates,
   rememberResolvedModelId,
@@ -211,10 +212,23 @@ async function sendSingleRequest({ context, model, key, keyIndex, availableKeys,
 
         if (response.status === 429) {
           const errText = await readTextSafely(response);
-          addLog('warning', `請求 #${requestId}：[API 端速率限制 (HTTP 429)] Key ID ${key.id} 達到呼叫頻率限制，該 Key 進入 30 秒冷卻，改用下一把 Key 繼續同一模型「${modelId}」。原因：${errText.substring(0, 160) || '429 Rate Limit Exceeded'}`);
-          if (isNumericKey) apiKeys.recordCooldown(key.id, 30, errText || '429 Rate Limit Exceeded');
+          const classified = classify429Error(errText);
+          const shortDetail = classified.detail.substring(0, 160);
+          if (classified.isEndpointUnsupported) {
+            addLog('warning', `請求 #${requestId}：[端點不支援 (HTTP 429)] 模型「${modelId}」不被此端點支援，切換下一個模型。原因：${shortDetail}`);
+            stats.recordRequest(false, requestId);
+            return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 429, errorText: `[端點不支援 (HTTP 429)] 模型「${modelId}」：${shortDetail}` };
+          }
+          if (classified.category === 'quota_exhausted') {
+            addLog('warning', `請求 #${requestId}：[金鑰額度耗盡 (HTTP 429)] Key ID ${key.id} 額度不足，冷卻 30 秒並改用下一把 Key。原因：${shortDetail}`);
+            if (isNumericKey) apiKeys.recordCooldown(key.id, 30, `Quota exhausted: ${shortDetail}`);
+            stats.recordRequest(false, requestId);
+            return { success: false, retryScope: 'key', statusCode: 429, errorText: `[金鑰額度耗盡 (HTTP 429)] ${shortDetail}` };
+          }
+          addLog('warning', `請求 #${requestId}：[API 端速率限制 (HTTP 429)] Key ID ${key.id} 觸發頻率限制，冷卻 30 秒並改用下一把 Key 繼續「${modelId}」。原因：${shortDetail}`);
+          if (isNumericKey) apiKeys.recordCooldown(key.id, 30, shortDetail);
           stats.recordRequest(false, requestId);
-          return { success: false, retryScope: 'key', statusCode: 429, errorText: `[API 端速率限制] ${errText || '429 Rate Limit Exceeded'}` };
+          return { success: false, retryScope: 'key', statusCode: 429, errorText: `[API 端速率限制 (HTTP 429)] ${shortDetail}` };
         }
 
         if (response.status === 401 || response.status === 403) {

@@ -12,6 +12,7 @@ const { apiKeys, settings } = require('../../database');
 const { addLog } = require('../logs/logger');
 const { sanitizeChatCompletionBody, applyGlmReasoningConversion } = require('../utils/sanitize');
 const { smartValidate, formatValidationIssue, isUpstreamErrorContent, extractUpstreamErrorDetail } = require('../engine/contentValidator');
+const { classify429Error } = require('../engine/upstreamErrorDetector');
 const ContentValidationError = require('../errors/ContentValidationError');
 const { resolveChatCompletionsUrl, isCustomUpstreamUrl } = require('../utils/urlHelper');
 const {
@@ -218,8 +219,21 @@ async function handleTestChat(req, res) {
           if (isNumericKey) apiKeys.updateStatus(selectedKey.id, 'inactive', `HTTP ${response.status}: Key revoked/invalid`);
           return attemptTestChat(keyIndex + 1, candIdx);
         } else if (response.status === 429) {
-          addLog('warning', `[模型測試] [API 端速率限制 (HTTP 429)] Key ID ${selectedKey.id} 遇到速率限制，進入 30 秒冷卻。`);
-          if (isNumericKey) apiKeys.recordCooldown(selectedKey.id, 30, '429 Rate Limit Exceeded');
+          const classified = classify429Error(errText);
+          const shortDetail = classified.detail.substring(0, 160);
+          if (classified.isEndpointUnsupported) {
+            addLog('warning', `[模型測試] [端點不支援 (HTTP 429)] 模型「${upstreamModel}」不被此端點支援。原因：${shortDetail}`);
+            return res.status(400).json({
+              error: {
+                message: `[端點不支援 (HTTP 429)] 模型「${upstreamModel}」不被此端點支援：${shortDetail}`,
+                type: 'endpoint_unsupported',
+                code: 'endpoint_unsupported'
+              }
+            });
+          }
+          const label = classified.category === 'quota_exhausted' ? '金鑰額度耗盡' : 'API 端速率限制';
+          addLog('warning', `[模型測試] [${label} (HTTP 429)] Key ID ${selectedKey.id} 進入 30 秒冷卻。原因：${shortDetail}`);
+          if (isNumericKey) apiKeys.recordCooldown(selectedKey.id, 30, shortDetail);
           return attemptTestChat(keyIndex + 1, candIdx);
         } else if (response.status >= 500) {
           addLog('warning', `[模型測試] [API 端伺服器錯誤 (HTTP ${response.status})] 上游伺服器異常，嘗試下一把 Key。`);
@@ -335,7 +349,7 @@ async function handleTestChat(req, res) {
 
                 // 4. 標記結構校驗
                 if (fullContent && fullContent.trim()) {
-                  const validation = smartValidate(fullContent, { maxLength: 10000 });
+                  const validation = smartValidate(fullContent);
                   if (!validation.valid) {
                     const issue = formatValidationIssue(validation);
                     addLog('error', `[模型測試｜內容校驗] [模型生成標記校驗失敗] 偵測到不合法或未閉合標籤：${issue}。`);
@@ -484,7 +498,7 @@ async function handleTestChat(req, res) {
             return attemptTestChat(keyIndex + 1);
           }
 
-          const validation = smartValidate(contentToCheck, { maxLength: 10000 });
+          const validation = smartValidate(contentToCheck);
           if (!validation.valid) {
             const validationIssue = formatValidationIssue(validation);
             addLog('error', `[模型測試｜內容校驗] [模型生成標記校驗失敗] 偵測到不合法或未閉合標籤：${validationIssue}，改用下一把 Key 重新生成。`);

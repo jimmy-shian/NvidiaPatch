@@ -236,9 +236,67 @@ function isTransientUpstreamError(content) {
   return false;
 }
 
+const ENDPOINT_UNSUPPORTED_429_PATTERNS = [
+  /not supported/i,
+  /unsupported/i,
+  /model not found/i,
+  /unknown model/i,
+  /no such model/i,
+  /does not exist/i,
+  /not available/i,
+  /not deployed/i,
+  /endpoint.*(?:not|invalid|unavailable|disabled)/i,
+  /deprecated/i,
+  /end of life/i,
+  /model.*disabled/i
+];
+
+const QUOTA_EXHAUSTED_429_PATTERNS = [
+  /insufficient[_ ]?quota/i,
+  /quota.*exceeded/i,
+  /out of credits/i,
+  /credit.*exhausted/i,
+  /billing/i,
+  /free tier/i,
+  /monthly limit/i,
+  /daily limit/i
+];
+
+function classify429Error(errText) {
+  const detail = extractUpstreamErrorDetail(errText) || String(errText || '').trim();
+  const normalized = detail || 'HTTP 429 Too Many Requests';
+
+  for (const pattern of ENDPOINT_UNSUPPORTED_429_PATTERNS) {
+    if (pattern.test(normalized)) {
+      return {
+        isEndpointUnsupported: true,
+        category: 'endpoint_unsupported',
+        detail: normalized
+      };
+    }
+  }
+
+  for (const pattern of QUOTA_EXHAUSTED_429_PATTERNS) {
+    if (pattern.test(normalized)) {
+      return {
+        isEndpointUnsupported: false,
+        category: 'quota_exhausted',
+        detail: normalized
+      };
+    }
+  }
+
+  return {
+    isEndpointUnsupported: false,
+    category: 'rate_limit',
+    detail: normalized
+  };
+}
+
 module.exports = {
   isUpstreamErrorContent,
   extractUpstreamErrorDetail,
-  isTransientUpstreamError
+  isTransientUpstreamError,
+  classify429Error
 };
 

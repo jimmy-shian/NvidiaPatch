@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
+import { syncTimeoutSettings } from '../../utils/settingsAutoSync';
 
 const DEFAULT_SETTINGS = {
   NVIDIA_API_URL: 'https://integrate.api.nvidia.com/v1',
@@ -126,7 +127,7 @@ export default function SettingsModal({
                 className="input"
                 type="number"
                 value={tempSettings.ROUND_DELAY_MS || ''}
-                onChange={(e) => setTempSettings({ ...tempSettings, ROUND_DELAY_MS: Number(e.target.value) })}
+                onChange={(e) => setTempSettings(syncTimeoutSettings(tempSettings, 'ROUND_DELAY_MS', e.target.value))}
               />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -189,7 +190,7 @@ export default function SettingsModal({
                 className="input"
                 type="number"
                 value={tempSettings.KEY_CONCURRENCY_DELAY_MS || ''}
-                onChange={(e) => setTempSettings({ ...tempSettings, KEY_CONCURRENCY_DELAY_MS: Number(e.target.value) })}
+                onChange={(e) => setTempSettings(syncTimeoutSettings(tempSettings, 'KEY_CONCURRENCY_DELAY_MS', e.target.value))}
               />
             </div>
           </div>

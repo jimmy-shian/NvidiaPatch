@@ -275,7 +275,7 @@ async function validateStreamResponse({ context, model, selectedKey, result }) {
 
     // 標記結構校驗僅針對正式回覆 answerContent，避免思考草稿中的未閉合標記誤殺正常回應
     if (answerContent && answerContent.trim()) {
-      const validation = smartValidate(answerContent, { maxLength: 10000 });
+      const validation = smartValidate(answerContent);
       if (!validation.valid) {
         const validationIssue = formatValidationIssue(validation);
         addLog('warning', `請求 #${requestId}：模型「${modelId}」[模型生成標記校驗失敗] 串流內容包含異常或未閉合標記（${validationIssue}），判定為模型層級失敗，立即切換下一個模型。`);
@@ -418,7 +418,7 @@ async function validateJsonResponse({ context, model, selectedKey, result }) {
     }
 
     if (answerContent && answerContent.trim()) {
-      const validation = smartValidate(answerContent, { maxLength: 10000 });
+      const validation = smartValidate(answerContent);
       if (!validation.valid) {
         const validationIssue = formatValidationIssue(validation);
         addLog('warning', `請求 #${requestId}：模型「${modelId}」[模型生成標記校驗失敗] JSON 內容包含異常或未閉合標記（${validationIssue}），判定為模型層級失敗，立即切換下一個模型。`);
