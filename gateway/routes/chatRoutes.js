@@ -27,7 +27,7 @@ const { getAllVerifiedModelAliases } = require('../utils/modelResolver');
 
 const router = express.Router();
 
-router.post('/v1/chat/completions', async (req, res) => {
+async function handleChatCompletions(req, res) {
   if (req.socket) req.socket.setTimeout(0);
   if (res.setTimeout) res.setTimeout(0);
 
@@ -80,7 +80,6 @@ router.post('/v1/chat/completions', async (req, res) => {
     context.fakeStreamController.start();
   }
 
-  // NVIDIA NIM 端點才過濾不支援參數；自訂端點（Ollama / LM Studio）不過濾
   const nvidiaEndpoint = !isCustomUpstreamUrl(activeConfig?.NVIDIA_API_URL || process.env.NVIDIA_API_URL);
   const sanitizedBody = sanitizeChatCompletionBody(originalBody, { nvidiaEndpoint });
   context.sanitizedBody = sanitizedBody;
@@ -90,7 +89,10 @@ router.post('/v1/chat/completions', async (req, res) => {
   } catch (err) {
     await handleDispatchError({ context, err, stream });
   }
-});
+}
+
+router.post('/v1/chat/completions', handleChatCompletions);
+router.post('/chat/completions', handleChatCompletions);
 
 router.post('/api/test/chat', requireAdminAuth, async (req, res) => {
   await handleTestChat(req, res);

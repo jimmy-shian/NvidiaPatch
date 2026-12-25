@@ -299,48 +299,54 @@ function isGlmFamilyModel(modelId) {
   return typeof modelId === 'string' && modelId.toLowerCase().includes('glm');
 }
 
-/**
- * GLM 系列 reasoning 參數轉換（NVIDIA NIM Bug 4 修正）。
- *
- * NIM 的 vLLM 後端不認識 OpenAI 標準 reasoning_effort 參數，
- * GLM 系列改由 chat_template_kwargs.enable_thinking / clear_thinking 控制思考鏈開關。
- *
- * 對映規則：
- *  - reasoning_effort: 'none' / 'minimal' / 'disabled' / 'off' → enable_thinking: false
- *  - 其他（'low' / 'medium' / 'high' / 'max'）                    → enable_thinking: true
- *
- * 非 GLM 模型：直接移除不支援的 reasoning_effort（避免靜默丟棄）。
- * 注意：呼叫端須確認目標端點為 NVIDIA NIM 才呼叫本函式（自訂端點不過濾/轉換）。
- *
- * @param {object} body     - 已整理好的 request body（就地修改）
- * @param {string} modelId  - 實際上欲轉發的 upstream 模型 ID
- * @returns {object} body
- */
-function applyGlmReasoningConversion(body, modelId) {
-  if (!body || typeof body !== 'object') return body;
+function isThinkingKwargsModel(modelId) {
+  if (typeof modelId !== 'string') return false;
+  const lower = modelId.toLowerCase();
+  return (
+    lower.includes('nemotron') ||
+    lower.includes('qwen3') ||
+    lower.includes('qwq') ||
+    lower.includes('deepseek') ||
+    lower.includes('kimi') ||
+    lower.includes('minimax') ||
+    lower.includes('step')
+  );
+}
 
-  if (!isGlmFamilyModel(modelId)) {
-    if (body.reasoning_effort !== undefined) {
-      delete body.reasoning_effort;
-    }
+function applyUpstreamReasoningConversion(body, modelId) {
+  if (!body || typeof body !== 'object') return body;
+  if (body.reasoning_effort === undefined) return body;
+
+  const effort = String(body.reasoning_effort).trim().toLowerCase();
+  const disableThinking = effort === 'none' || effort === 'minimal' || effort === 'disabled' || effort === 'off';
+  delete body.reasoning_effort;
+
+  if (isGlmFamilyModel(modelId)) {
+    const existing = (body.chat_template_kwargs && typeof body.chat_template_kwargs === 'object' && !Array.isArray(body.chat_template_kwargs))
+      ? body.chat_template_kwargs
+      : {};
+    const enableThinking = (existing.enable_thinking === false && effort === 'low') ? false : !disableThinking;
+    body.chat_template_kwargs = { ...existing, enable_thinking: enableThinking, clear_thinking: false };
     return body;
   }
 
-  if (body.reasoning_effort === undefined) return body;
+  if (isThinkingKwargsModel(modelId) && disableThinking) {
+    const existing = (body.chat_template_kwargs && typeof body.chat_template_kwargs === 'object' && !Array.isArray(body.chat_template_kwargs))
+      ? body.chat_template_kwargs
+      : {};
+    body.chat_template_kwargs = { ...existing, enable_thinking: false };
+  }
 
-  const effort = String(body.reasoning_effort).toLowerCase();
-  const enableThinking = !(effort === 'none' || effort === 'minimal' || effort === 'disabled' || effort === 'off');
-  delete body.reasoning_effort;
-
-  const existing = (body.chat_template_kwargs && typeof body.chat_template_kwargs === 'object' && !Array.isArray(body.chat_template_kwargs))
-    ? body.chat_template_kwargs
-    : {};
-  body.chat_template_kwargs = { ...existing, enable_thinking: enableThinking, clear_thinking: false };
   return body;
+}
+
+function applyGlmReasoningConversion(body, modelId) {
+  return applyUpstreamReasoningConversion(body, modelId);
 }
 
 module.exports = {
   sanitizeChatCompletionBody,
+  applyUpstreamReasoningConversion,
   applyGlmReasoningConversion,
   normalizeChatMessages
 };

@@ -40,7 +40,7 @@ const {
   getModelCapability,
   observeVisionResult
 } = require('../../utils/modelCapabilities');
-const { applyGlmReasoningConversion } = require('../../utils/sanitize');
+const { applyUpstreamReasoningConversion } = require('../../utils/sanitize');
 
 async function readTextSafely(response) {
   try {
@@ -138,6 +138,7 @@ async function sendSingleRequest({ context, model, key, keyIndex, availableKeys,
     }
 
     let stripImagesForCandidate = requestHasImages && getModelCapability(upstreamModelId)?.supportsVision === false;
+    let stripSynthesizedTemplateKwargs = false;
     if (stripImagesForCandidate) {
       addLog('info', `請求 #${requestId}：模型「${upstreamModelId}」已知不支援圖片上傳功能，略過圖片並送出文字與提示。`);
     }
@@ -154,11 +155,14 @@ async function sendSingleRequest({ context, model, key, keyIndex, availableKeys,
         temperature: sanitizedBody.temperature !== undefined ? sanitizedBody.temperature : 1
       };
 
-      // NVIDIA NIM：不認識 OpenAI 標準 reasoning_effort。
-      // GLM 系列改採 chat_template_kwargs.enable_thinking（Bug 4 修正），其餘模型直接移除。
+      const clientHadTemplateKwargs = sanitizedBody.chat_template_kwargs !== undefined;
       if (isNvidiaEndpoint) {
-        applyGlmReasoningConversion(forwardBody, upstreamModelId);
+        applyUpstreamReasoningConversion(forwardBody, upstreamModelId);
       }
+      if (stripSynthesizedTemplateKwargs && !clientHadTemplateKwargs) {
+        delete forwardBody.chat_template_kwargs;
+      }
+      const hasSynthesizedTemplateKwargs = !clientHadTemplateKwargs && forwardBody.chat_template_kwargs !== undefined;
 
       const abortController = new AbortController();
       let abortReason = 'timeout';
@@ -271,6 +275,10 @@ async function sendSingleRequest({ context, model, key, keyIndex, availableKeys,
           const errText = await readTextSafely(response);
           if (isNvidiaEndpoint) {
             rememberResolvedModelId(modelId, upstreamModelId);
+          }
+          if (hasSynthesizedTemplateKwargs && !stripSynthesizedTemplateKwargs && String(errText).toLowerCase().includes('chat_template_kwargs')) {
+            stripSynthesizedTemplateKwargs = true;
+            continue;
           }
           if (requestHasImages && !stripImagesForCandidate) {
             observeVisionResult(upstreamModelId, { hasImages: true, statusCode: 400, errText });

@@ -567,6 +567,23 @@ describe('Upstream Request & Dispatch Mock Tests', () => {
     expect(nonGlm.reasoning_effort).toBeUndefined();
     expect(nonGlm.chat_template_kwargs).toBeUndefined();
 
+    const nemotronNone = applyGlmReasoningConversion({ reasoning_effort: 'none' }, 'nvidia/nemotron-3-super-120b-a12b');
+    expect(nemotronNone.reasoning_effort).toBeUndefined();
+    expect(nemotronNone.chat_template_kwargs).toEqual({ enable_thinking: false });
+
+    const glmLowWithExplicitFalse = applyGlmReasoningConversion(
+      { reasoning_effort: 'low', chat_template_kwargs: { enable_thinking: false } },
+      'z-ai/glm-5.3-flash'
+    );
+    expect(glmLowWithExplicitFalse.chat_template_kwargs.enable_thinking).toBe(false);
+
+    const { sanitizeChatCompletionBody } = require('../../gateway/utils/sanitize');
+    const passthroughMsgs = sanitizeChatCompletionBody({
+      model: 'patcher-main',
+      messages: [{ role: 'system', content: 'Strict JSON only.' }, { role: 'user', content: 'ping' }]
+    });
+    expect(passthroughMsgs.messages[0].content).toBe('Strict JSON only.');
+
     // 已存在的 chat_template_kwargs 其他欄位應保留，僅覆寫 enable_thinking / clear_thinking
     const merged = applyGlmReasoningConversion(
       { reasoning_effort: 'high', chat_template_kwargs: { enable_thinking: true, threshold: 0.5 } },

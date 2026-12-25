@@ -10,7 +10,7 @@
 
 const { apiKeys, settings } = require('../../database');
 const { addLog } = require('../logs/logger');
-const { sanitizeChatCompletionBody, applyGlmReasoningConversion } = require('../utils/sanitize');
+const { sanitizeChatCompletionBody, applyUpstreamReasoningConversion } = require('../utils/sanitize');
 const { smartValidate, formatValidationIssue, isUpstreamErrorContent, extractUpstreamErrorDetail } = require('../engine/contentValidator');
 const { classify429Error } = require('../engine/upstreamErrorDetector');
 const ContentValidationError = require('../errors/ContentValidationError');
@@ -93,8 +93,11 @@ async function handleTestChat(req, res) {
       stream: !!stream,
       temperature: sanitized.temperature !== undefined ? sanitized.temperature : 1
     };
-    if (!isCustomUrl && upstreamModel.toLowerCase().includes('glm')) {
-      applyGlmReasoningConversion(forwardBody, upstreamModel);
+    if (!isCustomUrl && (
+      upstreamModel.toLowerCase().includes('glm')
+      || ['none', 'minimal', 'disabled', 'off'].includes(String(forwardBody.reasoning_effort || '').trim().toLowerCase())
+    )) {
+      applyUpstreamReasoningConversion(forwardBody, upstreamModel);
     }
 
     const selectedKey = activeKeys[keyIndex];

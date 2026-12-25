@@ -99,4 +99,15 @@ describe('Express API Routes Integration Tests', () => {
     expect(res.status).toBe(400);
     expect(res.body.error).toContain('Model and messages');
   });
+
+  it('should expose /chat/completions alongside /v1/chat/completions', async () => {
+    const resV1 = await request(app)
+      .post('/v1/chat/completions')
+      .send({ model: 'patcher-main', messages: [{ role: 'user', content: 'hi' }] });
+    const resBare = await request(app)
+      .post('/chat/completions')
+      .send({ model: 'patcher-main', messages: [{ role: 'user', content: 'hi' }] });
+    expect(resBare.status).toBe(resV1.status);
+    expect(resBare.body.error?.code).toBe(resV1.body.error?.code);
+  });
 });

@@ -29,6 +29,11 @@ const DEFAULT_SKILLS = [
 
 const SYSTEM_ROLE = 'system';
 
+function isEnabledByEnv() {
+  const raw = String(process.env.GATEWAY_ENABLE_DEFAULT_SKILLS || '').trim();
+  return raw === '1' || raw.toLowerCase() === 'true' || raw.toLowerCase() === 'yes';
+}
+
 function isDisabledByEnv() {
   const raw = String(process.env.GATEWAY_DISABLE_DEFAULT_SKILLS || '').trim();
   return raw === '1' || raw.toLowerCase() === 'true' || raw.toLowerCase() === 'yes';
@@ -56,7 +61,7 @@ function buildAggregatedSystemContent() {
  * @returns {Array} 新的 messages 陣列（不會改動原陣列）
  */
 function injectDefaultSkills(messages) {
-  if (isDisabledByEnv()) return messages;
+  if (!isEnabledByEnv() || isDisabledByEnv()) return messages;
   if (!Array.isArray(messages) || messages.length === 0) return messages;
   if (DEFAULT_SKILLS.length === 0) return messages;
 
@@ -94,5 +99,6 @@ module.exports = {
   injectDefaultSkills,
   buildAggregatedSystemContent,
   DEFAULT_SKILLS,
+  isEnabledByEnv,
   isDisabledByEnv
 };
