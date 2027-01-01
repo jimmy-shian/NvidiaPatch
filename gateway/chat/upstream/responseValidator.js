@@ -1,6 +1,5 @@
 /**
  * 回傳校驗（Response Validator）
- *
  * 當 sendSingleRequest 拿到 HTTP 200 的 response 後，此模組負責：
  *
  *  1. 串流模式：消費 reader，逐行解析 SSE chunk，將多種可能欄位
@@ -23,6 +22,7 @@ const { apiKeys, stats } = require('../../../database');
 const { addLog } = require('../../logs/logger');
 const { smartValidate, formatValidationIssue, isUpstreamErrorContent, extractUpstreamErrorDetail, isTransientUpstreamError } = require('../../engine/contentValidator');
 const { isFakeStreamContent } = require('../utils/fakeStreamFilter');
+const { hasImageContent, observeVisionResult } = require('../../utils/modelCapabilities');
 
 function readStreamChunkWithTimeout(reader, timeoutMs, timeoutMessage) {
   return new Promise((resolve, reject) => {
@@ -141,6 +141,48 @@ function consumeSseLine(rawLine, sseLines, fullContentRef, finishReasonRef, hasT
   }
 }
 
+/**
+ * HTTP 200 假成功夾帶「不支援圖片／multimodal」錯誤的處理：
+ *
+ * 1. 被動學習此模型不支援圖片輸入（observeVisionResult），
+ *    後續 sendSingleRequest 會依學習結果自動剝圖重送。
+ * 2. 回傳 visionUnsupportedRetry 旗標，讓調度層立即重試同一模型（剝圖後）。
+ *
+ * 適用情境：vLLM 端點未啟用 --enable-multimodal 時，帶圖請求會拿到
+ * HTTP 200 + 串流夾帶 "Received multimodal data but multimodal processing
+ * is not enabled"——外觀是成功，實際是拒收。
+ *
+ * @returns {boolean} true = 已學習並應立即剝圖重試同一模型
+ */
+function handleVisionUnsupportedIn200({ context, model, selectedKey, upstreamErrorDetail }) {
+  const { requestId, originalBody } = context;
+  const modelId = model.model_id;
+  if (!hasImageContent(originalBody?.messages)) return false;
+  if (!isUnsupportedVisionErrorText(upstreamErrorDetail)) return false;
+
+  observeVisionResult(modelId, { hasImages: true, statusCode: 200, errText: upstreamErrorDetail });
+  addLog('warning', `請求 #${requestId}：模型「${modelId}」[圖片輸入不支援 (HTTP 200 假成功)] 上游未啟用多模態處理（${String(upstreamErrorDetail).substring(0, 120)}），已記錄此模型不支援圖片，將自動略過圖片並保留文字重送。`);
+  stats.recordRequest(false, requestId);
+  return true;
+}
+
+/** 以 isUnsupportedVisionError 的模式清單判斷文字是否代表拒圖／拒 multimodal */
+function isUnsupportedVisionErrorText(errText) {
+  const lower = String(errText || '').toLowerCase();
+  if (!lower) return false;
+  return lower.includes('multimodal')
+    || lower.includes('multi-modal')
+    || lower.includes('image_url')
+    || lower.includes('input_image')
+    || lower.includes('image input')
+    || lower.includes('not support image')
+    || lower.includes('does not support image')
+    || lower.includes("doesn't support image")
+    || lower.includes('images are not supported')
+    || lower.includes('unsupported content type')
+    || lower.includes('invalid content type');
+}
+
 async function validateStreamResponse({ context, model, selectedKey, result }) {
   const { requestId, originalBody, activeConfig, isClientGone } = context;
   const modelId = model.model_id;
@@ -210,6 +252,10 @@ async function validateStreamResponse({ context, model, selectedKey, result }) {
     // 1. 檢查上游 SSE chunk 是否夾帶明確錯誤物件
     if (streamMeta.lastError || (fullContent && isUpstreamErrorContent(fullContent))) {
       const errDetail = streamMeta.lastError || extractUpstreamErrorDetail(fullContent);
+      // 帶圖請求收到「multimodal 未啟用」類錯誤：學習能力並立即剝圖重試同一模型
+      if (handleVisionUnsupportedIn200({ context, model, selectedKey, upstreamErrorDetail: errDetail })) {
+        return { success: false, retryScope: 'model', forceRetrySameModel: true, visionUnsupportedRetry: true, statusCode: 0, errorText: `[圖片輸入不支援] 上游未啟用多模態處理：${errDetail}` };
+      }
       const isTransient = isTransientUpstreamError(errDetail);
       if (isTransient) {
         addLog('warning', `請求 #${requestId}：模型「${modelId}」[API 端伺服器錯誤 (HTTP 200 假成功)] 上游回傳內容包含暫時性錯誤訊息（${errDetail}），判定為可重試，將重試同一模型。`);
@@ -355,6 +401,10 @@ async function validateJsonResponse({ context, model, selectedKey, result }) {
     // 1. 檢查上游 JSON 或內容是否為伺服器錯誤結構
     if (isUpstreamErrorContent(json) || (contentToCheck && isUpstreamErrorContent(contentToCheck))) {
       const errDetail = extractUpstreamErrorDetail(json) || extractUpstreamErrorDetail(contentToCheck) || '上游伺服器內部錯誤';
+      // 帶圖請求收到「multimodal 未啟用」類錯誤：學習能力並立即剝圖重試同一模型
+      if (handleVisionUnsupportedIn200({ context, model, selectedKey, upstreamErrorDetail: errDetail })) {
+        return { success: false, retryScope: 'model', forceRetrySameModel: true, visionUnsupportedRetry: true, statusCode: 0, errorText: `[圖片輸入不支援] 上游未啟用多模態處理：${errDetail}` };
+      }
       const isTransient = isTransientUpstreamError(errDetail);
       if (isTransient) {
         addLog('warning', `請求 #${requestId}：模型「${modelId}」[API 端伺服器錯誤 (HTTP 200 假成功)] JSON 回傳 HTTP 200 但內容為暫時性上游錯誤訊息（${errDetail}），判定為可重試，將重試同一模型。`);
@@ -593,6 +643,10 @@ async function passthroughStreamResponse({ context, model, selectedKey, result }
     }
 
     if (hasUpstreamError) {
+      // 帶圖請求收到「multimodal 未啟用」類錯誤：學習能力並立即剝圖重試同一模型
+      if (handleVisionUnsupportedIn200({ context, model, selectedKey, upstreamErrorDetail })) {
+        return { success: false, retryScope: 'model', forceRetrySameModel: true, visionUnsupportedRetry: true, statusCode: 0, errorText: `[圖片輸入不支援] 上游未啟用多模態處理：${String(upstreamErrorDetail).substring(0, 120)}` };
+      }
       const isTransient = isTransientUpstreamError(upstreamErrorDetail);
       if (isTransient) {
         addLog('warning', `請求 #${requestId}：模型「${modelId}」[API 端伺服器錯誤 (HTTP 200 假成功)] 透傳串流中檢測到暫時性上游錯誤訊息（${String(upstreamErrorDetail).substring(0, 120)}），判定為可重試，將重試同一模型。`);

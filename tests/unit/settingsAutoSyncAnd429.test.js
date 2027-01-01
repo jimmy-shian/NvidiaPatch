@@ -16,11 +16,11 @@ describe('syncTimeoutSettings', () => {
     const next = syncTimeoutSettings(base, 'KEY_CONCURRENCY_DELAY_MS', 15);
     expect(next.KEY_CONCURRENCY_DELAY_MS).toBe(15);
     expect(next.ROUND_DELAY_MS).toBe(15);
-    expect(next.FIRST_TOKEN_TIMEOUT_MS).toBe(60);
-    expect(next.REQUEST_TIMEOUT_MS).toBe(180);
-    expect(next.STREAM_READ_TIMEOUT_MS).toBe(180);
-    expect(next.TEST_TIMEOUT_MS).toBe(180);
-    expect(next.MODEL_FAILURE_COOLDOWN_MS).toBe(150);
+    expect(next.FIRST_TOKEN_TIMEOUT_MS).toBe(90);   // 15 * 6
+    expect(next.REQUEST_TIMEOUT_MS).toBe(270);      // 90 * 3
+    expect(next.STREAM_READ_TIMEOUT_MS).toBe(270);
+    expect(next.TEST_TIMEOUT_MS).toBe(270);
+    expect(next.MODEL_FAILURE_COOLDOWN_MS).toBe(75); // 15 * 5
   });
 
   it('auto-syncs dependent timeouts when ROUND_DELAY_MS changes and prevents key delay conflict', () => {
@@ -36,11 +36,30 @@ describe('syncTimeoutSettings', () => {
     const next = syncTimeoutSettings(base, 'ROUND_DELAY_MS', 10);
     expect(next.ROUND_DELAY_MS).toBe(10);
     expect(next.KEY_CONCURRENCY_DELAY_MS).toBe(10);
-    expect(next.FIRST_TOKEN_TIMEOUT_MS).toBe(40);
-    expect(next.REQUEST_TIMEOUT_MS).toBe(120);
-    expect(next.STREAM_READ_TIMEOUT_MS).toBe(120);
-    expect(next.TEST_TIMEOUT_MS).toBe(120);
-    expect(next.MODEL_FAILURE_COOLDOWN_MS).toBe(100);
+    expect(next.FIRST_TOKEN_TIMEOUT_MS).toBe(60);   // 10 * 6
+    expect(next.REQUEST_TIMEOUT_MS).toBe(180);      // 60 * 3
+    expect(next.STREAM_READ_TIMEOUT_MS).toBe(180);
+    expect(next.TEST_TIMEOUT_MS).toBe(180);
+    expect(next.MODEL_FAILURE_COOLDOWN_MS).toBe(50); // 10 * 5
+  });
+
+  it('enforces minimums when user sets very low values', () => {
+    const base = {
+      KEY_CONCURRENCY_DELAY_MS: 1,
+      ROUND_DELAY_MS: 1
+    };
+    const next = syncTimeoutSettings(base, 'ROUND_DELAY_MS', 1);
+    expect(next.FIRST_TOKEN_TIMEOUT_MS).toBeGreaterThanOrEqual(15);
+    expect(next.REQUEST_TIMEOUT_MS).toBeGreaterThanOrEqual(60);
+    expect(next.STREAM_READ_TIMEOUT_MS).toBeGreaterThanOrEqual(60);
+    expect(next.TEST_TIMEOUT_MS).toBeGreaterThanOrEqual(60);
+    expect(next.MODEL_FAILURE_COOLDOWN_MS).toBeGreaterThanOrEqual(5);
+  });
+
+  it('caps model cooldown at 300 seconds', () => {
+    const base = { KEY_CONCURRENCY_DELAY_MS: 120, ROUND_DELAY_MS: 120 };
+    const next = syncTimeoutSettings(base, 'ROUND_DELAY_MS', 120);
+    expect(next.MODEL_FAILURE_COOLDOWN_MS).toBe(300);
   });
 });
 

@@ -177,9 +177,54 @@ const translationRules = [
     ja: "リクエスト #$1：キーID $3 を使用したモデル「$2」でタイムアウトが発生しました。次のモデルに直ちに切り替えます（同モデルの他のキーはテストしません）。"
   },
   {
+    regex: /請求 #(\d+)：模型「(.*?)」使用 Key ID (\d+) \[API 端連線異常\] 發生網路或連線錯誤，屬 server 端問題。錯誤：(.*)/,
+    en: "Request #$1: Model \"$2\" using Key ID $3 hit network/connection error (server-side issue). Error: $4",
+    ja: "リクエスト #$1：キーID $3 を使用したモデル「$2」でネットワークエラーが発生しました（サーバー側の問題）。エラー: $4"
+  },
+  {
     regex: /請求 #(\d+)：模型「(.*?)」使用 Key ID (\d+) 發生網路或連線錯誤，立即切換下一個模型。錯誤：(.*)/,
     en: "Request #$1: Model \"$2\" using Key ID $3 hit network error; switching to next model immediately. Error: $4",
     ja: "リクエスト #$1：キーID $3 を使用したモデル「$2」でネットワークエラーが発生しました。次のモデルに直ちに切り替えます。エラー: $4"
+  },
+  {
+    regex: /請求 #(\d+)：\[網路中斷防護\] 偵測到近期連續網路失敗，等待網路恢復 ([\d.]+) 秒後再嘗試模型「(.*?)」。/,
+    en: "Request #$1: [Network outage guard] Consecutive network failures detected; waiting $2s for network recovery before retrying model \"$3\".",
+    ja: "リクエスト #$1：[ネットワーク断ガード] 連続するネットワーク障害を検出。回復まで $2 秒待ってからモデル「$3」を再試行します。"
+  },
+  {
+    regex: /請求 #(\d+)：\[網路中斷防護\] 已連續 (\d+) 次連線失敗，全域暫停發送 (\d+) 秒等待網路恢復（指數退避），此期間不會將模型標記為失敗。/,
+    en: "Request #$1: [Network outage guard] $2 consecutive connection failures; pausing all upstream sends for $3s (exponential backoff). Models will not be marked as failed during this period.",
+    ja: "リクエスト #$1：[ネットワーク断ガード] $2 回連続で接続失敗。指数バックオフにより $3 秒間すべての送信を一時停止します。この間、モデルは失敗としてマークされません。"
+  },
+  {
+    regex: /請求 #(\d+)：\[網路中斷防護\] 客戶端已於網路恢復等待期間中斷連線，取消模型「(.*?)」的請求。/,
+    en: "Request #$1: [Network outage guard] Client disconnected while waiting for network recovery; cancelled request for model \"$2\".",
+    ja: "リクエスト #$1：[ネットワーク断ガード] ネットワーク回復待ちの間にクライアントが切断されました。モデル「$2」のリクエストをキャンセルします。"
+  },
+  {
+    regex: /請求 #(\d+)：模型「(.*?)」\[圖片輸入不支援 \(HTTP 200 假成功\)\] 上游未啟用多模態處理（(.*?)），已記錄此模型不支援圖片，將自動略過圖片並保留文字重送。/,
+    en: "Request #$1: Model \"$2\" [Image input unsupported (HTTP 200 fake success)] Upstream multimodal processing is not enabled ($3); recorded that this model does not support images, will strip images and resend text only.",
+    ja: "リクエスト #$1：モデル「$2」[画像入力非対応 (HTTP 200 偽成功)] アップストリームでマルチモーダル処理が無効です（$3）。このモデルは画像非対応と記録し、画像を除外してテキストのみで再送します。"
+  },
+  {
+    regex: /請求 #(\d+)：模型「(.*?)」不支援圖片輸入（已記錄能力），立即略過圖片並重試同一模型。/,
+    en: "Request #$1: Model \"$2\" does not support image input (capability recorded); stripping images and retrying the same model immediately.",
+    ja: "リクエスト #$1：モデル「$2」は画像入力に対応していません（能力を記録済み）。画像を除外して同じモデルを即時再試行します。"
+  },
+  {
+    regex: /請求 #(\d+)：模型「(.*?)」第 (\d+) 輪因不支援圖片輸入觸發剝圖重試，立即重試同一模型。/,
+    en: "Request #$1: Model \"$2\" round $3 triggered image-stripping retry due to unsupported image input; retrying the same model immediately.",
+    ja: "リクエスト #$1：モデル「$2」の第 $3 ラウンドで画像入力非対応により画像除外再試行が発生。同じモデルを即時再試行します。"
+  },
+  {
+    regex: /請求 #(\d+)：模型「(.*?)」因不支援圖片輸入已自動剝圖，立即重試（不等待）。/,
+    en: "Request #$1: Model \"$2\" images stripped automatically due to unsupported image input; retrying immediately (no wait).",
+    ja: "リクエスト #$1：モデル「$2」は画像入力非対応のため画像を自動除外し、待機なしで即時再試行します。"
+  },
+  {
+    regex: /請求 #(\d+)：客戶端已於網路恢復等待期間中斷連線，取消模型「(.*?)」的請求。/,
+    en: "Request #$1: Client disconnected while waiting for network recovery; cancelled request for model \"$2\".",
+    ja: "リクエスト #$1：ネットワーク回復待ちの間にクライアントが切断されました。モデル「$2」のリクエストをキャンセルします。"
   },
   {
     regex: /請求 #(\d+)：模型「(.*?)」串流內容校驗失敗（(.*?)），判定為回傳格式失敗，改用下一把 Key 重試同一模型。/,
@@ -355,6 +400,21 @@ const translationRules = [
     regex: /\[模型測試\] Key ID (\d+) 收到 NIM HTTP (\d+)：(.*)/,
     en: "[Key Test] Key ID $1 received HTTP $2: $3",
     ja: "[モデルテスト] キーID $1 は NIM HTTP $2 を受信しました: $3"
+  },
+  {
+    regex: /\[模型測試\] 模型「(.*?)」\[圖片輸入不支援 \(HTTP 200 假成功\)\] 上游未啟用多模態處理（(.*?)），已記錄此模型不支援圖片，將自動略過圖片並保留文字重送。/,
+    en: "[Model Test] Model \"$1\" [Image input unsupported (HTTP 200 fake success)] Upstream multimodal processing is not enabled ($2); recorded that this model does not support images, will strip images and resend text only.",
+    ja: "[モデルテスト] モデル「$1」[画像入力非対応 (HTTP 200 偽成功)] アップストリームでマルチモーダル処理が無効です（$2）。このモデルは画像非対応と記録し、画像を除外してテキストのみで再送します。"
+  },
+  {
+    regex: /\[模型測試\] \[API 端伺服器錯誤 \(HTTP 200 假成功\)\] 透傳串流夾帶上游錯誤：(.*)/,
+    en: "[Model Test] [Upstream server error (HTTP 200 fake success)] Passthrough stream carried an upstream error: $1",
+    ja: "[モデルテスト] [APIサーバーエラー (HTTP 200 偽成功)] パススルーストリームにアップストリームエラーが含まれています: $1"
+  },
+  {
+    regex: /\[模型測試\] 透傳串流回應為空：(.*)/,
+    en: "[Model Test] Passthrough stream returned empty: $1",
+    ja: "[モデルテスト] パススルーストリームが空で返りました: $1"
   }
 ];
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { X } from 'lucide-react';
+import { X, Clock, Timer, Zap, Hourglass } from 'lucide-react';
 import { syncTimeoutSettings } from '../../utils/settingsAutoSync';
 
 const DEFAULT_SETTINGS = {
@@ -50,6 +50,16 @@ export default function SettingsModal({
     if (!window.confirm(t('settings.resetConfirm') || '確定要重設所有參數為預設值嗎？')) return;
     setTempSettings({ ...DEFAULT_SETTINGS });
   };
+
+  // 時間軸視覺化用的連動數值（秒）：與 syncTimeoutSettings v2 公式一致
+  const keyDelaySec = Math.max(0, Number(tempSettings.KEY_CONCURRENCY_DELAY_MS) || 0);
+  const roundDelaySec = Math.max(0, Number(tempSettings.ROUND_DELAY_MS) || 0);
+  const baseWaitSec = Math.max(keyDelaySec, roundDelaySec);          // 連動基準：網路恢復預期
+  const firstTokenSec = Math.max(15, baseWaitSec * 6);               // 首 Token 上限
+  const requestSec = Math.max(60, firstTokenSec * 3);                // 請求整體上限（含串流）
+  const streamSec = requestSec;                                      // STREAM_READ_TIMEOUT_MS = REQUEST_TIMEOUT_MS
+  const testSec = Math.max(requestSec, 60);                          // TEST_TIMEOUT_MS = max(REQUEST, 60)
+  const cooldownSec = Math.min(300, Math.max(5, baseWaitSec * 5));   // 模型失敗冷卻
 
 
   return (
@@ -120,78 +130,153 @@ export default function SettingsModal({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <label style={{ fontWeight: '600', color: 'var(--text-secondary)' }}>{t('settings.roundDelay')}</label>
-              <input
-                className="input"
-                type="number"
-                value={tempSettings.ROUND_DELAY_MS || ''}
-                onChange={(e) => setTempSettings(syncTimeoutSettings(tempSettings, 'ROUND_DELAY_MS', e.target.value))}
-              />
+          {/* ⏱️ 請求生命週期與重試時間軸（Timeout / Retry Timeline） */}
+          <div style={{
+            border: '1px solid var(--border-color)',
+            borderRadius: '8px',
+            padding: '12px',
+            background: 'var(--bg-secondary)'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+              <Clock size={16} color="var(--accent-color)" />
+              <div style={{ fontWeight: '700', color: 'var(--text-primary)', fontSize: '14px' }}>
+                {t('settings.timelineTitle')}
+              </div>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <label style={{ fontWeight: '600', color: 'var(--text-secondary)' }}>{t('settings.requestTimeout')}</label>
-              <input
-                className="input"
-                type="number"
-                value={tempSettings.REQUEST_TIMEOUT_MS || ''}
-                onChange={(e) => setTempSettings({ ...tempSettings, REQUEST_TIMEOUT_MS: Number(e.target.value) })}
-              />
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '8px' }}>
+              {t('settings.baseSettingLabel')}: {baseWaitSec}{t('settings.secondsUnit')}
             </div>
-          </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <label style={{ fontWeight: '600', color: 'var(--text-secondary)' }}>{t('settings.streamTimeout')}</label>
-              <input
-                className="input"
-                type="number"
-                value={tempSettings.STREAM_READ_TIMEOUT_MS || ''}
-                onChange={(e) => setTempSettings({ ...tempSettings, STREAM_READ_TIMEOUT_MS: Number(e.target.value) })}
-              />
+            {/* 成功路徑時間軸：金鑰排隊 → 首 Token → 請求整體（含串流） */}
+            <div style={{ display: 'flex', width: '100%', height: '30px', borderRadius: '6px', overflow: 'hidden', border: '1px solid var(--border-color)' }}>
+              {[
+                { key: 'phaseKeyQueue', sec: keyDelaySec, color: 'var(--text-muted)' },
+                { key: 'phaseFirstToken', sec: firstTokenSec, color: 'var(--accent-color)' },
+                { key: 'phaseRequest', sec: requestSec, color: 'var(--status-active)' }
+              ].map((phase) => (
+                <div key={phase.key} style={{
+                  flexGrow: Math.max(0.5, phase.sec),
+                  flexBasis: 0,
+                  minWidth: '26px',
+                  background: phase.color,
+                  opacity: 0.85,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '2px',
+                  boxSizing: 'border-box'
+                }}>
+                  <span style={{ fontSize: '11px', color: '#fff', fontWeight: '600', lineHeight: 1.2, whiteSpace: 'nowrap' }}>
+                    {phase.sec}{t('settings.secondsUnit')}
+                  </span>
+                </div>
+              ))}
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <label style={{ fontWeight: '600', color: 'var(--text-secondary)' }}>{t('settings.testTimeout')}</label>
-              <input
-                className="input"
-                type="number"
-                value={tempSettings.TEST_TIMEOUT_MS || ''}
-                onChange={(e) => setTempSettings({ ...tempSettings, TEST_TIMEOUT_MS: Number(e.target.value) })}
-              />
+            <div style={{ display: 'flex', width: '100%', marginTop: '4px' }}>
+              {[
+                { key: 'phaseKeyQueue', sec: keyDelaySec },
+                { key: 'phaseFirstToken', sec: firstTokenSec },
+                { key: 'phaseRequest', sec: requestSec }
+              ].map((phase, idx, arr) => (
+                <div key={phase.key} style={{
+                  flexGrow: Math.max(0.5, phase.sec),
+                  flexBasis: 0,
+                  minWidth: '26px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRight: idx < arr.length - 1 ? '1px solid var(--border-color)' : 'none',
+                  padding: '0 2px',
+                  boxSizing: 'border-box'
+                }}>
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.3, textAlign: 'center', whiteSpace: 'nowrap' }}>
+                    {t(`settings.${phase.key}`)}
+                  </span>
+                </div>
+              ))}
             </div>
-          </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <label style={{ fontWeight: '600', color: 'var(--text-secondary)' }}>{t('settings.firstTokenTimeout')}</label>
-              <input
-                className="input"
-                type="number"
-                value={tempSettings.FIRST_TOKEN_TIMEOUT_MS || ''}
-                onChange={(e) => setTempSettings({ ...tempSettings, FIRST_TOKEN_TIMEOUT_MS: Number(e.target.value) })}
-              />
+            {/* 失敗路徑（虛線延伸）：→ 重試等待 → 模型冷卻 */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '10px' }}>
+              <div style={{ flexGrow: 1, borderTop: '2px dashed var(--status-cooldown)', opacity: 0.6 }} />
+              <Hourglass size={12} color="var(--status-cooldown)" />
+              <span style={{ fontSize: '11px', fontWeight: '600', color: 'var(--status-cooldown)', whiteSpace: 'nowrap' }}>
+                {t('settings.phaseRetryWait')} {roundDelaySec}{t('settings.secondsUnit')}
+              </span>
+              <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>→</span>
+              <Zap size={12} color="var(--status-cooldown)" />
+              <span style={{ fontSize: '11px', fontWeight: '600', color: 'var(--status-cooldown)', whiteSpace: 'nowrap' }}>
+                {t('settings.phaseCooldown')} {cooldownSec}{t('settings.secondsUnit')}
+              </span>
             </div>
-          </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <label style={{ fontWeight: '600', color: 'var(--text-secondary)' }}>{t('settings.modelCooldown')}</label>
-              <input
-                className="input"
-                type="number"
-                value={tempSettings.MODEL_FAILURE_COOLDOWN_MS || ''}
-                onChange={(e) => setTempSettings({ ...tempSettings, MODEL_FAILURE_COOLDOWN_MS: Number(e.target.value) })}
-              />
+            {/* 輸入控制：兩個基準 slider + number 並列 */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginTop: '12px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <label style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <Timer size={13} color="var(--status-cooldown)" />
+                  {t('settings.roundDelay')}
+                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <input
+                    type="range"
+                    min="1"
+                    max="60"
+                    value={roundDelaySec}
+                    style={{ flex: 1, minWidth: 0, accentColor: 'var(--status-cooldown)' }}
+                    onChange={(e) => setTempSettings(syncTimeoutSettings(tempSettings, 'ROUND_DELAY_MS', e.target.value))}
+                  />
+                  <input
+                    className="input"
+                    type="number"
+                    min="1"
+                    max="60"
+                    value={tempSettings.ROUND_DELAY_MS || ''}
+                    style={{ width: '56px', flexShrink: 0, padding: '4px 6px', fontSize: '13px' }}
+                    onChange={(e) => setTempSettings(syncTimeoutSettings(tempSettings, 'ROUND_DELAY_MS', e.target.value))}
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <label style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <Hourglass size={13} color="var(--text-muted)" />
+                  {t('settings.keyConcurrencyDelay')}
+                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <input
+                    type="range"
+                    min="0"
+                    max="60"
+                    value={keyDelaySec}
+                    style={{ flex: 1, minWidth: 0, accentColor: 'var(--text-muted)' }}
+                    onChange={(e) => setTempSettings(syncTimeoutSettings(tempSettings, 'KEY_CONCURRENCY_DELAY_MS', e.target.value))}
+                  />
+                  <input
+                    className="input"
+                    type="number"
+                    min="0"
+                    max="60"
+                    value={tempSettings.KEY_CONCURRENCY_DELAY_MS ?? 0}
+                    style={{ width: '56px', flexShrink: 0, padding: '4px 6px', fontSize: '13px' }}
+                    onChange={(e) => setTempSettings(syncTimeoutSettings(tempSettings, 'KEY_CONCURRENCY_DELAY_MS', e.target.value))}
+                  />
+                </div>
+              </div>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <label style={{ fontWeight: '600', color: 'var(--text-secondary)' }}>{t('settings.keyConcurrencyDelay')}</label>
-              <input
-                className="input"
-                type="number"
-                value={tempSettings.KEY_CONCURRENCY_DELAY_MS || ''}
-                onChange={(e) => setTempSettings(syncTimeoutSettings(tempSettings, 'KEY_CONCURRENCY_DELAY_MS', e.target.value))}
-              />
+
+            {/* 連動唯讀數值（串流 / 測試上限跟隨請求總上限） */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px', fontSize: '12px', color: 'var(--text-muted)' }}>
+              <span style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                {t('settings.streamTimeout')}: {streamSec}{t('settings.secondsUnit')}
+              </span>
+              <span style={{ padding: '2px 8px', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                {t('settings.testTimeout')}: {testSec}{t('settings.secondsUnit')}
+              </span>
+            </div>
+
+            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '10px', lineHeight: 1.5 }}>
+              {t('settings.timelineHint')}
             </div>
           </div>
 

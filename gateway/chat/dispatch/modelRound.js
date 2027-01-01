@@ -135,6 +135,15 @@ async function tryModelWithKeys({ context, model, roundNumber, sanitizedBody, MA
                 errorText: validatedRetry.errorText || '串流讀取失敗'
               };
             }
+            if (validatedRetry.visionUnsupportedRetry) {
+              addLog('warning', `請求 #${requestId}：模型「${modelId}」不支援圖片輸入（已記錄能力），立即略過圖片並重試同一模型。`);
+              return {
+                success: false,
+                forceRetrySameModel: true,
+                visionUnsupportedRetry: true,
+                errorText: validatedRetry.errorText || '模型不支援圖片輸入'
+              };
+            }
             if (validatedRetry.transientFailure) {
               addLog('warning', `請求 #${requestId}：模型「${modelId}」空回傳重試期間回傳暫時性上游錯誤（${validatedRetry.errorText || '上游暫時性錯誤'}），將重試同一模型。`);
               return {
@@ -190,6 +199,16 @@ async function tryModelWithKeys({ context, model, roundNumber, sanitizedBody, MA
           success: false,
           forceFallbackModel: true,
           errorText: lastValidated?.errorText || `連續空回傳 ${emptyRetryCount} 次`
+        };
+      }
+
+      if (validated.visionUnsupportedRetry) {
+        addLog('warning', `請求 #${requestId}：模型「${modelId}」不支援圖片輸入（已記錄能力），立即略過圖片並重試同一模型。`);
+        return {
+          success: false,
+          forceRetrySameModel: true,
+          visionUnsupportedRetry: true,
+          errorText: validated.errorText || '模型不支援圖片輸入'
         };
       }
 

@@ -39,7 +39,16 @@
     "resetConfirm": "Reset all parameters to default values?",
     "enableContentValidation": "Enable Content Validation",
     "autoStart": "Launch on Windows Startup (Minimized to Tray)",
-    "autoStartDescription": "Automatically starts the app minimized in the tray on Windows login. Gateway Server remains stopped by default."
+    "autoStartDescription": "Automatically starts the app minimized in the tray on Windows login. Gateway Server remains stopped by default.",
+    "timelineTitle": "⏱️ Request Lifecycle & Retry Timeline",
+    "timelineHint": "The base value represents expected network recovery time; all other timeouts scale proportionally. Increase it when switching VPNs.",
+    "phaseKeyQueue": "Phase Key Queue",
+    "phaseFirstToken": "Phase First-Token Cap",
+    "phaseRequest": "Phase Request Cap",
+    "phaseRetryWait": "Phase Retry Wait",
+    "phaseCooldown": "Phase Model Cooldown",
+    "secondsUnit": "sec",
+    "baseSettingLabel": "Base: expected network recovery"
   },
   "gateway": {
     "start": "Start Gateway",

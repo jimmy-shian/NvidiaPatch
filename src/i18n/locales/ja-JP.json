@@ -40,7 +40,16 @@
     "resetConfirm": "すべてのパラメータをデフォルト値にリセットしますか？",
     "enableContentValidation": "応答内容の検証を有効化",
     "autoStart": "Windows 起動時に自動開始 (トレイ常駐)",
-    "autoStartDescription": "Windows ログイン時にバックグラウンドで最小化起動します。Gateway サーバーはデフォルトで停止状態を維持します。"
+    "autoStartDescription": "Windows ログイン時にバックグラウンドで最小化起動します。Gateway サーバーはデフォルトで停止状態を維持します。",
+    "timelineTitle": "⏱️ リクエストライフサイクルとリトライタイムライン",
+    "timelineHint": "基準値はネットワーク切断の想定回復時間を表します。変更すると他のタイムアウトも自動的に比例連動します。VPN 切替時はこの値を大きくすることを推奨します。",
+    "phaseKeyQueue": "フェーズ キュー待ち",
+    "phaseFirstToken": "フェーズ 初トークン上限",
+    "phaseRequest": "フェーズ リクエスト上限",
+    "phaseRetryWait": "フェーズ リトライ待ち",
+    "phaseCooldown": "フェーズ モデル冷却",
+    "secondsUnit": "秒",
+    "baseSettingLabel": "基準：ネットワーク回復予想"
   },
   "gateway": {
     "start": "Gateway 起動",

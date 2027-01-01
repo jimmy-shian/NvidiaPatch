@@ -427,7 +427,7 @@ describe('Upstream Request & Dispatch Mock Tests', () => {
     expect(capturedBody.model).toBe('z-ai/glm-5.3-flash');
   });
 
-  it('should switch to the next model on upstream network/connection error', async () => {
+  it('should treat upstream network/connection error as transient retry (no model cooldown)', async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error('ECONNRESET'));
 
     const mockReq = { body: { model: 'mock-model', messages: [{ role: 'user', content: 'hi' }] } };
@@ -451,9 +451,11 @@ describe('Upstream Request & Dispatch Mock Tests', () => {
 
     expect(result.success).toBe(false);
     expect(result.retryScope).toBe('model');
-    // 網路連線異常屬 server 端問題 → 立即切換下一個模型
-    expect(result.shouldFallbackModel).toBe(true);
-    expect(result.isTransient).toBeUndefined();
+    // 網路連線異常屬暫時性錯誤 → 重試同一模型（不冷卻、不切換），
+    // 並觸發全域網路指數退避防護，避免 VPN 切換期間把所有模型打進冷卻
+    expect(result.shouldRetrySameModel).toBe(true);
+    expect(result.isTransient).toBe(true);
+    expect(result.shouldFallbackModel).toBeUndefined();
   });
 
   it('should strip NVIDIA NIM unsupported parameters when nvidiaEndpoint option is enabled', () => {

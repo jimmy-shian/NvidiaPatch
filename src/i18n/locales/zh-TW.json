@@ -39,7 +39,16 @@
     "resetConfirm": "確定要重設所有參數為預設值嗎？",
     "enableContentValidation": "啟用回傳內容校驗",
     "autoStart": "Windows 開機自動啟動 (常駐系統匣)",
-    "autoStartDescription": "Windows 登入後自動於背景啟動程式並常駐系統匣，Gateway Server 預設不啟動。"
+    "autoStartDescription": "Windows 登入後自動於背景啟動程式並常駐系統匣，Gateway Server 預設不啟動。",
+    "timelineTitle": "⏱️ 請求生命週期與重試時間軸",
+    "timelineHint": "基準值代表網路波動的預期恢復時間；調整後其餘逾時將自動等比連動。切換 VPN 建議調高此值。",
+    "phaseKeyQueue": "金鑰排隊",
+    "phaseFirstToken": "首 Token 上限",
+    "phaseRequest": "請求總上限",
+    "phaseRetryWait": "重試等待",
+    "phaseCooldown": "模型冷卻",
+    "secondsUnit": "秒",
+    "baseSettingLabel": "基準：網路恢復預期"
   },
   "gateway": {
     "start": "啟動 Gateway",

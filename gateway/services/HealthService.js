@@ -5,6 +5,7 @@ const eventManager = require('../sse/eventManager');
 const packageInfo = require('../../package.json');
 
 const { resolveModelsCheckUrl, isCustomUpstreamUrl } = require('../utils/urlHelper');
+const { formatNetworkError } = require('../utils/networkErrorHelper');
 
 class HealthService {
   constructor() {
@@ -67,7 +68,7 @@ class HealthService {
         reachable: false,
         latencyMs: Date.now() - startTime
       };
-      return { reachable: false, latencyMs: Date.now() - startTime, error: err.message };
+      return { reachable: false, latencyMs: Date.now() - startTime, error: formatNetworkError(err) };
     }
   }
 

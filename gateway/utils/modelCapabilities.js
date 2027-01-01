@@ -16,6 +16,7 @@ const {
   rememberResolvedModelId,
   forgetResolvedModelId
 } = require('./modelResolver');
+const { formatNetworkError } = require('./networkErrorHelper');
 
 const CAPABILITIES_METADATA_KEY = 'model_capabilities_v1';
 
@@ -227,6 +228,10 @@ function clearModelCapabilitiesCache({ clearDb = false } = {}) {
 function observeVisionResult(modelId, { hasImages = false, statusCode = 0, errText = '' } = {}) {
   if (!hasImages || !modelId) return null;
   if (statusCode >= 200 && statusCode < 300) {
+    // HTTP 200 但內容夾帶「不支援圖片／multimodal」錯誤（vLLM 假成功）→ 仍判定為不支援
+    if (errText && isUnsupportedVisionError(errText)) {
+      return setModelVisionCapability(modelId, false, { source: 'observed', detail: `HTTP 200 fake success: ${errText}` });
+    }
     return setModelVisionCapability(modelId, true, { source: 'observed', detail: 'HTTP 200 with image input' });
   }
   if ((statusCode === 400 || statusCode === 422) && isUnsupportedVisionError(errText)) {
@@ -252,7 +257,11 @@ async function probeModelVision(modelId, { force = false } = {}) {
 
   const trimmedModel = modelId.trim();
   const currentSettings = settings.get();
-  const testTimeoutMs = currentSettings.TEST_TIMEOUT_MS || 60000;
+  // 探測是輕量請求（1x1 PNG + max_tokens=1）：單次逾時上限 30 秒。
+  // TEST_TIMEOUT_MS 經連動公式可達 540 秒（9 分鐘），直接沿用會讓探測卡死數分鐘。
+  const probeTimeoutMs = Math.min(Number(currentSettings.TEST_TIMEOUT_MS) || 30000, 30000);
+  const probeDeadline = Date.now() + 60000; // 整體探測（含多 Key／多候選）上限 60 秒
+  const probeMaxKeys = 3;                   // 能力探測不需輪完整批 Key
   const rawBaseUrl = currentSettings.NVIDIA_API_URL || process.env.NVIDIA_API_URL || 'https://integrate.api.nvidia.com/v1';
   const targetUrl = resolveChatCompletionsUrl(rawBaseUrl);
   const isCustomUrl = isCustomUpstreamUrl(rawBaseUrl);
@@ -302,15 +311,19 @@ async function probeModelVision(modelId, { force = false } = {}) {
   let lastDetail = '';
   let lastStatus = 0;
 
-  for (let keyIdx = 0; keyIdx < activeKeys.length; keyIdx += 1) {
+  for (let keyIdx = 0; keyIdx < Math.min(activeKeys.length, probeMaxKeys); keyIdx += 1) {
     const selectedKey = activeKeys[keyIdx];
     const isNumericKey = typeof selectedKey.id === 'number';
     let shouldTryNextKey = false;
 
     for (let candIdx = 0; candIdx < candidates.length; candIdx += 1) {
+      if (Date.now() > probeDeadline) {
+        lastDetail = '探測逾時（整體上限 60 秒）';
+        break;
+      }
       const candidateModel = candidates[candIdx];
       const abortController = new AbortController();
-      const timeoutId = setTimeout(() => abortController.abort(), testTimeoutMs);
+      const timeoutId = setTimeout(() => abortController.abort(), probeTimeoutMs);
 
       try {
         const response = await fetch(targetUrl, {
@@ -333,6 +346,28 @@ async function probeModelVision(modelId, { force = false } = {}) {
 
         if (response.ok) {
           if (!isCustomUrl) rememberResolvedModelId(trimmedModel, candidateModel);
+          // HTTP 200 假成功防呆：vLLM 未啟用 multimodal 時會以 200 夾帶拒收錯誤，
+          // 若不解讀內容會把「不支援」誤翻成「支援」，與實際請求的學習結果無限翻轉。
+          const okBodyText = typeof response.text === 'function'
+            ? await response.text().catch(() => '')
+            : '';
+          if (okBodyText && isUnsupportedVisionError(okBodyText)) {
+            const entry = setModelVisionCapability(candidateModel, false, {
+              source: 'probe',
+              detail: `HTTP 200 fake success: ${okBodyText.slice(0, 200)}`
+            });
+            addLog('info', `[視覺探測] 模型「${candidateModel}」HTTP 200 但內容夾帶 multimodal 拒收錯誤，判定為不支援圖片。`);
+            return {
+              model: trimmedModel,
+              resolvedModel: candidateModel,
+              supportsVision: false,
+              status: 'unsupported',
+              source: entry.source,
+              detail: entry.detail,
+              checkedAt: entry.checkedAt,
+              cached: false
+            };
+          }
           const entry = setModelVisionCapability(candidateModel, true, {
             source: 'probe',
             detail: 'Probe HTTP 200'
@@ -432,7 +467,7 @@ async function probeModelVision(modelId, { force = false } = {}) {
         };
       } catch (err) {
         clearTimeout(timeoutId);
-        lastDetail = err.message || 'Network error';
+        lastDetail = formatNetworkError(err) || 'Network error';
         shouldTryNextKey = true;
         break;
       }

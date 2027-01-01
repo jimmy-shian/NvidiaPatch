@@ -281,12 +281,53 @@ function sanitizeChatCompletionBody(body, options = {}) {
       return msg;
     });
 
+    // 僅 NVIDIA NIM 端點需要壓平：vLLM 後端會將陣列 content 視為多模態資料而拒收；
+    // 自訂端點（Ollama / LM Studio 等）保留 OpenAI 完整格式透傳
+    if (options.nvidiaEndpoint) {
+      flattenTextOnlyContentArrays(injectedMessages);
+    }
+
     sanitized.messages = normalizeChatMessages(injectedMessages, {
       nvidiaEndpoint: Boolean(options && options.nvidiaEndpoint)
     });
   }
 
   return sanitized;
+}
+
+/**
+ * 將「純文字陣列」content 壓平為純字串（僅 NVIDIA NIM 端點）。
+ *
+ * 外部客戶端（Cline、部分 Agent 框架）即使訊息只含文字，也常將 content
+ * 包成 OpenAI 多模態陣列格式：[{ type: "text", text: "..." }]。
+ * NVIDIA NIM 的 vLLM 後端會將陣列格式一律視為多模態資料，直接拒收：
+ *   "Received multimodal data but multimodal processing is not enabled.
+ *    Use --enable-multimodal flag to enable multimodal pro"
+ *
+ * 壓平規則：
+ *  - 陣列中不含任何非 text 型別的 part（圖片 / 音訊 / file 等）→ 合併為單一字串（以 \n 連接）
+ *  - 含多模態 part 的陣列不做轉換，交由 sendSingleRequest 的 vision 能力偵測與 stripImages 流程處理
+ *
+ * @param {Array} messages - 就地修改的訊息陣列
+ */
+function flattenTextOnlyContentArrays(messages) {
+  if (!Array.isArray(messages)) return;
+  for (const msg of messages) {
+    if (!msg || typeof msg !== 'object' || !Array.isArray(msg.content)) continue;
+    const parts = msg.content;
+    if (parts.length === 0) continue;
+    const hasNonTextPart = parts.some(p => p && typeof p === 'object' && p.type && p.type !== 'text');
+    if (hasNonTextPart) continue;
+    const merged = parts
+      .map(p => {
+        if (typeof p === 'string') return p;
+        if (p && typeof p === 'object' && typeof p.text === 'string') return p.text;
+        return '';
+      })
+      .filter(t => t.length > 0)
+      .join('\n');
+    msg.content = merged;
+  }
 }
 
 /**

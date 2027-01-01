@@ -158,7 +158,10 @@ function handleRoundFailure({ context, result, currentModel, round }) {
 
   if (result.forceRetrySameModel) {
     const canRetry = round < context.MAX_ROUNDS_PER_MODEL;
-    if (result.contentValidationFailed) {
+    if (result.visionUnsupportedRetry) {
+      addLog('info', `請求 #${requestId}：模型「${modelId}」第 ${round} 輪因不支援圖片輸入觸發剝圖重試，立即重試同一模型。`);
+      if (canRetry) return { continueRound: true };
+    } else if (result.contentValidationFailed) {
       addLog('info', `請求 #${requestId}：模型「${modelId}」第 ${round} 輪回傳格式失敗，立即重試同一模型。`);
       if (canRetry) return { continueRound: true };
     } else if (result.streamReadFailed) {
@@ -222,10 +225,13 @@ async function dispatchRequest({ context, configuredModels, sanitizedBody }) {
     let lastResultContentValidationFailed = false;
     let lastResultStreamReadFailed = false;
     let lastResultTransientFailure = false;
+    let lastResultVisionUnsupportedRetry = false;
 
     for (let round = 1; round <= MAX_ROUNDS_PER_MODEL; round += 1) {
       if (round > 1) {
-        if (lastResultContentValidationFailed) {
+        if (lastResultVisionUnsupportedRetry) {
+          addLog('info', `請求 #${requestId}：模型「${modelId}」因不支援圖片輸入已自動剝圖，立即重試（不等待）。`);
+        } else if (lastResultContentValidationFailed) {
           addLog('info', `請求 #${requestId}：模型「${modelId}」因回傳格式失敗立即重試，不等待。`);
         } else if (lastResultTransientFailure) {
           addLog('info', `請求 #${requestId}：模型「${modelId}」因先前發生暫時性上游錯誤，等待 ${ROUND_DELAY_MS / 1000} 秒後進入第 ${round} 輪重試。`);
@@ -249,6 +255,7 @@ async function dispatchRequest({ context, configuredModels, sanitizedBody }) {
       lastResultContentValidationFailed = !!(result && result.contentValidationFailed);
       lastResultStreamReadFailed = !!(result && result.streamReadFailed);
       lastResultTransientFailure = !!(result && result.transientFailure);
+      lastResultVisionUnsupportedRetry = !!(result && result.visionUnsupportedRetry);
 
       if (result.clientGone) {
         addLog('warning', `請求 #${requestId}：客戶端已中斷，停止後續模型調度。`);

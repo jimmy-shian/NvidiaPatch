@@ -96,7 +96,10 @@ function isUpstreamErrorContent(content) {
     lower.includes('upstream connection error') ||
     lower.includes('model is overloaded') ||
     lower.includes('temporarily overloaded') ||
-    lower.includes('backend connection failure')
+    lower.includes('backend connection failure') ||
+    // vLLM 未啟用 multimodal 時拒收多模態資料（可能以純文字或 JSON 錯誤出現在 HTTP 200 串流中）
+    lower.includes('multimodal processing is not enabled') ||
+    lower.includes('received multimodal data')
   ) {
     return true;
   }
@@ -157,6 +160,8 @@ const PERMANENT_ERROR_PATTERNS = [
   /invalid[_ ]?request/i,
   /invalid[_ ]?api[_ ]?key/i,
   /incorrect api key/i,
+  // multimodal 拒收＝請求端問題（帶圖打純文字模型），不屬於可重試的暫時性錯誤
+  /multimodal/i,
   /unsupported/i,
   /not supported/i,
   /model not found/i,

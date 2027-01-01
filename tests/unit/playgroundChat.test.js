@@ -440,4 +440,71 @@ describe('Playground Chat & Test Endpoint', () => {
     expect(directUserMsg.content).toContain('幫我總結這張圖的重點並解釋什麼是 RAG');
     expect(directUserMsg.content).toContain('不支援圖片上傳功能');
   });
+
+  it('passthrough test chat detects HTTP 200 fake-success multimodal rejection, learns capability and strips images', async () => {
+    clearModelCapabilitiesCache();
+    settings.save({ ENABLE_CONTENT_VALIDATION: false }); // 生產情境：校驗關閉 + stream=true → 透傳
+
+    const MULTIMODAL_ERR = 'Received multimodal data but multimodal processing is not enabled. Use --enable-multimodal flag';
+    const encoder = new TextEncoder();
+    const sentPayloads = [];
+    global.fetch = vi.fn().mockImplementation((_url, options) => {
+      const body = JSON.parse(options.body);
+      sentPayloads.push(body);
+      const hasImagePart = body.messages.some(m => Array.isArray(m.content) && m.content.some(p => p.type === 'image_url'));
+      if (hasImagePart) {
+        // vLLM 未啟用 multimodal：HTTP 200 + 串流夾帶錯誤 chunk（假成功）
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: { message: MULTIMODAL_ERR } })}\n\n`));
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+            controller.close();
+          }
+        });
+        return Promise.resolve({ ok: true, status: 200, body: stream });
+      }
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('data: {"choices":[{"index":0,"delta":{"content":"這張圖是經費計畫表。"}}]}\n\n'));
+          controller.enqueue(encoder.encode('data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'));
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        }
+      });
+      return Promise.resolve({ ok: true, status: 200, body: stream });
+    });
+
+    const req = {
+      body: {
+        model: 'fakepass/model-v1',
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: '這張圖在講啥?' },
+              { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }
+            ]
+          }
+        ],
+        stream: true
+      }
+    };
+    const res = createMockRes();
+    await handleTestChat(req, res);
+
+    // 剝圖重試：上游被呼叫 2 次
+    expect(sentPayloads.length).toBe(2);
+    const retryUserMsg = sentPayloads[1].messages.find(m => m.role === 'user');
+    expect(typeof retryUserMsg.content).toBe('string');
+    expect(retryUserMsg.content).toContain('這張圖在講啥?');
+    // 能力已學習為不支援
+    expect(getModelCapability('fakepass/model-v1')?.supportsVision).toBe(false);
+    // 客戶端有收到真正的內容（而非空回答或錯誤 JSON 原樣轉發）
+    const allChunks = res.chunks.map(c => (typeof c === 'string' ? c : new TextDecoder().decode(c))).join('');
+    expect(allChunks).toContain('這張圖是經費計畫表。');
+    expect(allChunks).toContain('[DONE]');
+    expect(allChunks).not.toContain('multimodal');
+
+    settings.save({ ENABLE_CONTENT_VALIDATION: true }); // 還原預設，避免影響其他測試
+  });
 });

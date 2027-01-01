@@ -28,6 +28,7 @@ const {
   observeVisionResult
 } = require('../utils/modelCapabilities');
 const { isContextLimitError } = require('./upstream/sendSingleRequest');
+const { formatNetworkError } = require('../utils/networkErrorHelper');
 
 async function handleTestChat(req, res) {
   const { model, messages, stream } = req.body;
@@ -299,6 +300,57 @@ async function handleTestChat(req, res) {
 
         let hasToolCalls = false;
 
+        // [透傳體檢] ENABLE_CONTENT_VALIDATION=false 時，串流仍須攔截 200 假成功夾帶的
+        // 上游錯誤（帶圖打 multimodal 未啟用的節點會拿到 200 + 錯誤 chunk，外觀成功實際拒收），
+        // 否則錯誤 chunk 原樣轉發、Playground 解析不到內容 → 空回答且無任何錯誤提示。
+        let inspectBuffer = '';
+        let testStreamHasContent = false;
+        let inspectedChunkCount = 0;
+        const inspectDecoder = new TextDecoder();
+
+        // 解析 SSE 行：回傳偵測到的上游錯誤訊息（或 null），並標記是否出現過內容
+        function inspectSseLines(lines) {
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:') || trimmed.includes('[DONE]')) continue;
+            try {
+              const parsed = JSON.parse(trimmed.slice(5).trim());
+              inspectedChunkCount += 1;
+              if (parsed?.error) {
+                return extractUpstreamErrorDetail(parsed.error) || 'upstream error';
+              }
+              if (parsed?.message && isUpstreamErrorContent(parsed.message)) {
+                return String(parsed.message);
+              }
+              const c0 = parsed?.choices?.[0];
+              const delta = c0?.delta;
+              const msg = c0?.message;
+              const content = (delta && (delta.content || delta.reasoning_content || delta.reasoning || delta.thought || delta.thinking))
+                || (msg && (msg.content || msg.reasoning_content || msg.reasoning || msg.thought || msg.thinking))
+                || c0?.text || c0?.content;
+              if (typeof content === 'string' && content.trim()) {
+                testStreamHasContent = true;
+                if (content.length <= 500 && isUpstreamErrorContent(content)) {
+                  return extractUpstreamErrorDetail(content) || content;
+                }
+              }
+              if (delta?.tool_calls || delta?.function_call || msg?.tool_calls || msg?.function_call || c0?.finish_reason === 'tool_calls' || c0?.finish_reason === 'function_call') {
+                hasToolCalls = true;
+              }
+            } catch (e) {
+              // 非 JSON 行略過
+            }
+          }
+          return null;
+        }
+
+        function inspectChunkForUpstreamError(rawValue) {
+          inspectBuffer += inspectDecoder.decode(rawValue, { stream: true });
+          const lines = inspectBuffer.split('\n');
+          inspectBuffer = lines.pop() || '';
+          return inspectSseLines(lines);
+        }
+
         async function readTestStream() {
           while (true) {
             if (isClientDisconnected || res.destroyed || res.writableEnded) {
@@ -311,11 +363,44 @@ async function handleTestChat(req, res) {
               return;
             }
             if (done) {
-              if (!noValidation) {
-                // 1. 檢查上游錯誤
+              // 沖刷串流緩衝中殘留的最後一行（錯誤可能落在串流結尾且無換行）
+              if (inspectBuffer) {
+                const tailDetail = inspectSseLines([inspectBuffer + '\n']);
+                if (tailDetail && !streamError) streamError = tailDetail;
+                inspectBuffer = '';
+              }
+              if (noValidation) {
+                // 透傳模式也要給使用者可見的回饋，避免「空回答且無錯誤」
+                if (streamError) {
+                  if (requestHasImages && !effectiveStripImages && isUnsupportedVisionError(streamError) && !res.headersSent) {
+                    observeVisionResult(upstreamModel, { hasImages: true, statusCode: 200, errText: streamError });
+                    addLog('warning', `[模型測試] 模型「${upstreamModel}」[圖片輸入不支援 (HTTP 200 假成功)] 上游未啟用多模態處理（${String(streamError).substring(0, 120)}），已記錄此模型不支援圖片，將自動略過圖片並保留文字重送。`);
+                    clearTimeout(timeoutId);
+                    cleanupCloseListener();
+                    return attemptTestChat(keyIndex, candIdx, true);
+                  }
+                  addLog('error', `[模型測試] [API 端伺服器錯誤 (HTTP 200 假成功)] 透傳串流夾帶上游錯誤：${streamError}`);
+                  writeStreamError('[API 端伺服器錯誤]', streamError);
+                  return;
+                }
+                if (!testStreamHasContent && !hasToolCalls) {
+                  const emptyDetail = inspectedChunkCount === 0
+                    ? '[API 端異常] 上游建立連線但未發送任何 Chunk（0 chunks）即結束'
+                    : `[模型回傳為空] 上游完成推論（接收 ${inspectedChunkCount} 個 Chunk，finish_reason="${finishReason || 'none'}"）但未產生文字內容`;
+                  addLog('error', `[模型測試] 透傳串流回應為空：${emptyDetail}`);
+                  writeStreamError('模型回傳空內容', emptyDetail);
+                  return;
+                }
+              } else {
+                // 1. 檢查上游錯誤（帶圖 + 拒圖錯誤 → 學習能力並剝圖重試同一把 Key）
                 if (streamError || isUpstreamErrorContent(fullContent)) {
                   const errDetail = streamError || extractUpstreamErrorDetail(fullContent);
                   addLog('error', `[模型測試｜內容校驗] [API 端伺服器錯誤 (HTTP 200 假成功)] 串流內容為伺服器錯誤訊息：${errDetail}`);
+                  if (requestHasImages && !effectiveStripImages && isUnsupportedVisionError(errDetail) && !res.headersSent) {
+                    observeVisionResult(upstreamModel, { hasImages: true, statusCode: 200, errText: errDetail });
+                    addLog('warning', `[模型測試] 模型「${upstreamModel}」[圖片輸入不支援 (HTTP 200 假成功)] 上游未啟用多模態處理（${String(errDetail).substring(0, 120)}），已記錄此模型不支援圖片，將自動略過圖片並保留文字重送。`);
+                    return attemptTestChat(keyIndex, candIdx, true);
+                  }
                   if (!res.headersSent) {
                     throw new ContentValidationError(`[API 端伺服器錯誤] ${errDetail}`);
                   }
@@ -375,6 +460,30 @@ async function handleTestChat(req, res) {
               res.write('data: [DONE]\n\n');
               res.end();
               return;
+            }
+
+            // [攔截] 上游錯誤 chunk：在任何寫出之前處理（剝圖重試或回報錯誤）
+            if (!streamError) {
+              const detected = inspectChunkForUpstreamError(value);
+              if (detected) {
+                streamError = detected;
+                if (requestHasImages && !effectiveStripImages && isUnsupportedVisionError(detected)) {
+                  observeVisionResult(upstreamModel, { hasImages: true, statusCode: 200, errText: detected });
+                  addLog('warning', `[模型測試] 模型「${upstreamModel}」[圖片輸入不支援 (HTTP 200 假成功)] 上游未啟用多模態處理（${String(detected).substring(0, 120)}），已記錄此模型不支援圖片，將自動略過圖片並保留文字重送。`);
+                  await reader.cancel().catch(() => {});
+                  clearTimeout(timeoutId);
+                  cleanupCloseListener();
+                  return attemptTestChat(keyIndex, candIdx, true);
+                }
+                if (noValidation) {
+                  addLog('error', `[模型測試] [API 端伺服器錯誤 (HTTP 200 假成功)] 透傳串流夾帶上游錯誤：${detected}`);
+                  await reader.cancel().catch(() => {});
+                  writeStreamError('[API 端伺服器錯誤]', detected);
+                  return;
+                }
+                // validation 模式：錯誤 chunk 不轉發給客戶端，串流結束時由下方檢查拋出換下一把 Key
+                continue;
+              }
             }
 
             if (!res.headersSent) {
@@ -535,7 +644,7 @@ async function handleTestChat(req, res) {
         return;
       }
 
-      addLog('warning', `[模型測試] [API 端連線異常] Key ID ${selectedKey.id} 請求失敗：${err.message}`);
+      addLog('warning', `[模型測試] [API 端連線異常] Key ID ${selectedKey.id} 請求失敗：${formatNetworkError(err)}`);
       return attemptTestChat(keyIndex + 1);
     }
   }

@@ -41,6 +41,13 @@ const {
   observeVisionResult
 } = require('../../utils/modelCapabilities');
 const { applyUpstreamReasoningConversion } = require('../../utils/sanitize');
+const { formatNetworkError } = require('../../utils/networkErrorHelper');
+const {
+  recordNetworkFailure,
+  recordNetworkSuccess,
+  getNetworkPauseWaitMs,
+  waitForNetworkRecovery
+} = require('../../cooldown/networkGuard');
 
 async function readTextSafely(response) {
   try {
@@ -131,6 +138,17 @@ async function sendSingleRequest({ context, model, key, keyIndex, availableKeys,
 
   const targetUrl = resolveChatCompletionsUrl(activeConfig?.NVIDIA_API_URL || process.env.NVIDIA_API_URL);
 
+  // 全域網路中斷防護：切 VPN / 網路波動時避免連環失敗把所有模型打進冷卻
+  const networkWaitMs = getNetworkPauseWaitMs();
+  if (networkWaitMs > 0) {
+    addLog('warning', `請求 #${requestId}：[網路中斷防護] 偵測到近期連續網路失敗，等待網路恢復 ${(networkWaitMs / 1000).toFixed(1)} 秒後再嘗試模型「${modelId}」。`);
+    await waitForNetworkRecovery(isClientGone, networkWaitMs);
+    if (isClientGone()) {
+      addLog('warning', `請求 #${requestId}：客戶端已於網路恢復等待期間中斷連線，取消模型「${modelId}」的請求。`);
+      return { success: false, clientGone: true, errorText: '用戶端已於網路恢復等待期間中斷連線' };
+    }
+  }
+
   for (let candIdx = 0; candIdx < candidateModelIds.length; candIdx += 1) {
     const upstreamModelId = candidateModelIds[candIdx];
     if (candIdx === 0 && upstreamModelId !== modelId) {
@@ -196,6 +214,9 @@ async function sendSingleRequest({ context, model, key, keyIndex, availableKeys,
         } else if (typeof res.removeListener === 'function') {
           res.removeListener('close', abortOnClientDisconnect);
         }
+
+        // 收到任何上游 HTTP 回應（含 4xx/5xx）都代表網路層已通，解除全域網路暫停
+        recordNetworkSuccess();
 
         if (response.ok) {
           if (isNvidiaEndpoint && rememberResolvedModelId(modelId, upstreamModelId) && upstreamModelId !== modelId) {
@@ -346,10 +367,18 @@ async function sendSingleRequest({ context, model, key, keyIndex, availableKeys,
           return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 0, errorText: msg };
         }
 
-        addLog('warning', `請求 #${requestId}：模型「${modelId}」使用 Key ID ${key.id} [API 端連線異常] 發生網路或連線錯誤，屬 server 端問題，立即切換下一個模型。錯誤：${err.message}`);
-        apiKeys.recordFailure(key.id, `Network Error: ${err.message}`);
+        addLog('warning', `請求 #${requestId}：模型「${modelId}」使用 Key ID ${key.id} [API 端連線異常] 發生網路或連線錯誤，屬 server 端問題。錯誤：${formatNetworkError(err)}`);
+        apiKeys.recordFailure(key.id, `Network Error: ${formatNetworkError(err)}`);
         stats.recordRequest(false, requestId);
-        return { success: false, retryScope: 'model', shouldFallbackModel: true, statusCode: 0, errorText: `[API 端連線異常] ${err.message}` };
+
+        // 連線層失敗（fetch failed / ECONNRESET / DNS 失敗等）屬「網路層」問題而非模型問題：
+        // 記錄全域連續失敗並可能觸發指數退避暫停；回傳為暫時性錯誤（重試同一模型，不標記模型冷卻）
+        const guardResult = recordNetworkFailure();
+        if (guardResult.paused) {
+          addLog('warning', `請求 #${requestId}：[網路中斷防護] 已連續 ${guardResult.consecutiveNetworkFailures} 次連線失敗，全域暫停發送 ${(guardResult.pauseMs / 1000).toFixed(0)} 秒等待網路恢復（指數退避），此期間不會將模型標記為失敗。`);
+        }
+        const msg = `[API 端連線異常] ${formatNetworkError(err)}`;
+        return { success: false, retryScope: 'model', shouldRetrySameModel: true, isTransient: true, transientFailure: true, statusCode: 0, errorText: msg };
       }
     }
   }
